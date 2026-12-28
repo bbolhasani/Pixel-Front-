@@ -15,21 +15,24 @@
     <script data-dev-redirect="true">
       if (window.location.protocol === 'file:') {
         window.location.replace('./dist/index.html');
-      } else if (window.location.hostname.endsWith('.github.io')) {
+      } else {
         window.addEventListener('DOMContentLoaded', function () {
           setTimeout(function () {
+            if (document.querySelector('script[src*="@vite/client"]')) return;
             var r = document.getElementById('root');
             if (!r || r.children.length > 0) return;
             fetch('./dist/index.html', { method: 'HEAD' })
               .then(function (res) {
-                if (res.ok) {
+                if (res.ok && (res.headers.get('content-type') || '').indexOf('html') !== -1) {
                   window.location.replace('./dist/index.html');
                 } else {
-                  r.innerHTML = '<div dir="rtl" style="min-height:100vh;display:flex;align-items:center;justify-content:center;padding:24px;font-family:sans-serif;text-align:center"><div><h2 style="margin:0 0 8px;color:#feae34">نسخه ساخته‌شده بازی در GitHub Pages پیدا نشد</h2><p style="margin:0;color:#cbd5e1;font-size:14px">در تنظیمات مخزن، بخش Pages را روی <b>GitHub Actions</b> بگذارید تا فایل <code dir="ltr">dist/index.html</code> خودکار ساخته و منتشر شود، یا فایل <code dir="ltr">dist/index.html</code> را به‌جای <code dir="ltr">index.html</code> اصلی آپلود کنید.</p></div></div>';
+                  r.innerHTML = '<div dir="rtl" style="min-height:100vh;display:flex;align-items:center;justify-content:center;padding:24px;font-family:sans-serif;text-align:center"><div><h2 style="margin:0 0 8px;color:#feae34">نسخه ساخته‌شده بازی پیدا نشد</h2><p style="margin:0;color:#cbd5e1;font-size:14px">لطفاً فایل <code dir="ltr">dist/index.html</code> را باز کنید یا در تنظیمات GitHub Pages گزینه <b>GitHub Actions</b> را فعال نمایید.</p></div></div>';
                 }
               })
-              .catch(function () {});
-          }, 800);
+              .catch(function () {
+                r.innerHTML = '<div dir="rtl" style="min-height:100vh;display:flex;align-items:center;justify-content:center;padding:24px;font-family:sans-serif;text-align:center"><div><h2 style="margin:0 0 8px;color:#feae34">نسخه ساخته‌شده بازی پیدا نشد</h2><p style="margin:0;color:#cbd5e1;font-size:14px">لطفاً فایل <code dir="ltr">dist/index.html</code> را باز کنید یا در تنظیمات GitHub Pages گزینه <b>GitHub Actions</b> را فعال نمایید.</p></div></div>';
+              });
+          }, 600);
         });
       }
     </script>
