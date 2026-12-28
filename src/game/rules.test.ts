@@ -766,5 +766,175 @@ test('defense turrets project aura, fire active artillery at units and waves, an
   assert.equal(eng.flakTracers.length, 0, 'EMP-disabled defense turret must emit no tracers');
 });
 
+test('border wall blocks prevent passage until breached by sustained troops, tanks, or missiles', async () => {
+  const { GameEngine } = await import('./engine');
+  const { WALL_COST, WALL_MAX_HP, WALL_REPAIR_COST } = await import('./types');
+  const { canBuildOnTile } = await import('./rules');
+
+  const eng = new GameEngine();
+  eng.startGame('continent', 'normal', 'iron');
+  eng.factions[1].gold = 500;
+  eng.factions[2].alive = true;
+  eng.factions[2].troops = 500;
+
+  // Build wall on an owned empty tile
+  const wallTile = eng.tiles.find((t) => t.owner === 1 && t.terrain === 'grass' && t.building === null)!;
+  const goldBefore = eng.factions[1].gold;
+  assert.equal(eng.buildWall(1, wallTile.x, wallTile.y), true);
+  assert.equal(wallTile.hasWall, true);
+  assert.equal(wallTile.wallHp, WALL_MAX_HP);
+  assert.equal(eng.factions[1].gold, goldBefore - WALL_COST);
+
+  // Cannot place a building directly on top of a wall
+  assert.equal(canBuildOnTile(eng.tiles, eng.factions[1], wallTile.x, wallTile.y, 'city').ok, false);
+
+  // Damaged wall can be repaired for WALL_REPAIR_COST
+  wallTile.wallHp = 50;
+  const goldBeforeRepair = eng.factions[1].gold;
+  assert.equal(eng.buildWall(1, wallTile.x, wallTile.y), true);
+  assert.equal(wallTile.wallHp, WALL_MAX_HP);
+  assert.equal(eng.factions[1].gold, goldBeforeRepair - WALL_REPAIR_COST);
+
+  // Small enemy wave hits wall and is BLOCKED (owner remains 1, wall takes damage)
+  const wIdx = wallTile.y * 96 + wallTile.x;
+  eng.attacks.push({
+    id: 9001,
+    attacker: 2,
+    defender: 1,
+    troops: 24,
+    initialTroops: 24,
+    frontier: [wIdx],
+    isNaval: true,
+    originX: wallTile.x + 1,
+    originY: wallTile.y,
+    targetX: wallTile.x,
+    targetY: wallTile.y,
+    accum: 0.2,
+    tickInterval: 0.08,
+  });
+  eng.step(0.05);
+  assert.equal(wallTile.owner, 1, 'Small enemy wave must NOT capture walled tile');
+  assert.equal(wallTile.hasWall, true, 'Wall must remain standing after small raid');
+  assert.ok(wallTile.wallHp < WALL_MAX_HP, 'Wall must take siege damage');
+
+  // Sustained army breaches the wall and captures it
+  eng.attacks.push({
+    id: 9002,
+    attacker: 2,
+    defender: 1,
+    troops: 180,
+    initialTroops: 180,
+    frontier: [wIdx],
+    isNaval: true,
+    originX: wallTile.x + 1,
+    originY: wallTile.y,
+    targetX: wallTile.x,
+    targetY: wallTile.y,
+    accum: 0.2,
+    tickInterval: 0.08,
+  });
+  for (let i = 0; i < 20; i++) eng.step(0.05);
+  assert.equal(wallTile.hasWall, false, 'Sustained army siege must shatter wall');
+  assert.equal(wallTile.owner, 2, 'Tile must flip after wall collapses');
+
+  // Clear ongoing wave before isolated tank & missile wall tests
+  eng.attacks = [];
+
+  // Tank dispatch directly smashes an enemy border wall
+  const tankWall = eng.tiles.find(
+    (t) => t.owner === 1 && t.terrain === 'grass' && t.building === null && t !== wallTile
+  )!;
+  if (!tankWall) throw new Error('Expected owned tile for tank wall test');
+  eng.factions[1].gold = 200;
+  assert.equal(eng.buildWall(1, tankWall.x, tankWall.y), true);
+  eng.units.push({
+    id: 9003,
+    kind: 'tank',
+    owner: 2,
+    x: tankWall.x + 0.5,
+    y: tankWall.y + 0.5,
+    startX: tankWall.x + 0.5,
+    startY: tankWall.y + 0.5,
+    targetX: tankWall.x + 0.5,
+    targetY: tankWall.y + 0.5,
+    progress: 0.5,
+    speed: 2,
+    facingLeft: true,
+    deployMode: 'tank',
+    payloadTroops: 80,
+    targetTileX: tankWall.x,
+    targetTileY: tankWall.y,
+  });
+  eng.step(0.05);
+  assert.equal(tankWall.hasWall, false, 'Heavy tank column must smash through border wall');
+
+  // Missile destroys border walls in blast radius
+  const nukeWall = eng.tiles.find(
+    (t) => t.owner === 1 && t.terrain === 'grass' && t.building === null && t !== wallTile && t !== tankWall
+  )!;
+  eng.factions[1].gold = 200;
+  assert.equal(eng.buildWall(1, nukeWall.x, nukeWall.y), true);
+  const sTile = eng.tiles.find((t) => t.owner === 2 && t.building === null && t.terrain !== 'water')!;
+  sTile.building = 'silo';
+  eng.factions[2].silos = 1;
+  eng.factions[2].gold = 600;
+  assert.equal(eng.launchMissile(2, nukeWall.x, nukeWall.y, 1, 'tactical'), true);
+  eng.hitstop = 0;
+  eng.step(0.05);
+  const m = eng.missiles[eng.missiles.length - 1];
+  m.progress = m.dropAt;
+  m.bombDropped = true;
+  m.bombFall = 0.99;
+  eng.hitstop = 0;
+  eng.step(0.05);
+  assert.equal(nukeWall.hasWall, false, 'Tactical missile blast must destroy border wall');
+});
+
+test('bots continuously launch missiles, get commander discounts, and use abilities without stalling', async () => {
+  const { GameEngine } = await import('./engine');
+  const { BOMBS } = await import('./types');
+
+  const eng = new GameEngine();
+  eng.startGame('river', 'hard', 'iron');
+
+  // Striker bot (faction 3) must receive its 30% missile discount
+  assert.equal(
+    eng.getMissileCost(3, 'tactical'),
+    Math.round(BOMBS.tactical.cost * 0.7),
+    'Striker bot must benefit from its commander missile cost discount'
+  );
+
+  // Give bots silos + modest economy and ensure they fire MORE than 2 missiles over simulated time
+  // without stalling behind buildings/techs
+  for (const bid of [2, 3, 4] as const) {
+    const spot = eng.tiles.find((t) => t.owner === bid && t.building === null && t.terrain !== 'water')!;
+    spot.building = 'silo';
+    eng.factions[bid].silos = 1;
+    eng.factions[bid].gold = 120;
+    eng.factions[bid].aiMissileCooldown = 1;
+  }
+
+  // Simulate 110 seconds of live battle in 0.05s steps (2200 ticks)
+  for (let i = 0; i < 2200; i++) {
+    eng.hitstop = 0;
+    eng.step(0.05);
+  }
+
+  const totalBotMissiles =
+    eng.factions[2].missilesLaunched +
+    eng.factions[3].missilesLaunched +
+    eng.factions[4].missilesLaunched;
+  assert.ok(
+    totalBotMissiles >= 6,
+    `Expected bots to keep firing missiles across the match, got only ${totalBotMissiles}`
+  );
+  // Confirm bots also spend on abilities / structures / techs
+  const botsWithActivity = ([2, 3, 4] as const).filter(
+    (id) => eng.factions[id].missilesLaunched >= 1 || eng.factionTechs[id].size >= 1
+  ).length;
+  assert.ok(botsWithActivity >= 2, 'Multiple bots should actively use missiles and techs');
+});
+
+
 
 

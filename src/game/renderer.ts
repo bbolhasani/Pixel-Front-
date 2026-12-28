@@ -2,6 +2,7 @@ import { GameEngine } from './engine';
 import { inBounds, tileIndex } from './mapGen';
 import {
   canBuildOnTile,
+  canBuildWallOnTile,
   computeCaptureCost,
   findBestLandLaunchTile,
   findLaunchCoastTile,
@@ -15,6 +16,7 @@ import {
   MAP_HEIGHT,
   MAP_WIDTH,
   PLAYABLE_FACTIONS,
+  WALL_MAX_HP,
 } from './types';
 
 export class GameRenderer {
@@ -508,6 +510,92 @@ export class GameRenderer {
           ctx.drawImage(tree, px + 1, py - 1, ts - 2, ts - 2);
         }
 
+        // Connected 16-bit fortified border wall block!
+        if (t.hasWall && t.wallHp > 0 && t.owner !== 0) {
+          const sameWall = (nx: number, ny: number) =>
+            inBounds(nx, ny) &&
+            tiles[tileIndex(nx, ny)].owner === t.owner &&
+            tiles[tileIndex(nx, ny)].hasWall &&
+            tiles[tileIndex(nx, ny)].wallHp > 0;
+          const wN = sameWall(x, y - 1);
+          const wS = sameWall(x, y + 1);
+          const wW = sameWall(x - 1, y);
+          const wE = sameWall(x + 1, y);
+          const pad = wW || wE ? 0 : Math.max(1, Math.round(ts * 0.08));
+          const left = px + (wW ? 0 : pad);
+          const right = px + ts - (wE ? 0 : pad);
+          const top = py + (wN ? 0 : Math.max(1, Math.round(ts * 0.12)));
+          const bot = py + ts - (wS ? 0 : Math.max(1, Math.round(ts * 0.08)));
+          const ww = Math.max(4, right - left);
+          const wh = Math.max(4, bot - top);
+
+          // Ground contact shadow
+          ctx.fillStyle = 'rgba(15, 23, 35, 0.36)';
+          ctx.fillRect(left, bot - 1, ww, Math.max(2, Math.round(ts * 0.14)));
+
+          // Dark pixel outer frame
+          ctx.fillStyle = '#26161d';
+          ctx.fillRect(left, top, ww, wh);
+
+          // Concrete wall core
+          const ins = ts >= 14 ? 2 : 1;
+          ctx.fillStyle = '#64748b';
+          ctx.fillRect(left + ins, top + ins, Math.max(2, ww - ins * 2), Math.max(2, wh - ins * 2));
+
+          // Sunlit stone top bevel & brick mortar
+          ctx.fillStyle = '#cbd5e1';
+          ctx.fillRect(left + ins, top + ins, Math.max(2, ww - ins * 2), Math.max(2, Math.round(wh * 0.24)));
+          ctx.fillStyle = '#475569';
+          ctx.fillRect(left + ins, bot - ins - Math.max(2, Math.round(wh * 0.2)), Math.max(2, ww - ins * 2), Math.max(2, Math.round(wh * 0.2)));
+
+          // Faction accent armor band
+          const bandH = Math.max(2, Math.round(wh * 0.18));
+          ctx.fillStyle = FACTIONS[t.owner].borderHex;
+          ctx.fillRect(left + ins, top + Math.round(wh * 0.34), Math.max(2, ww - ins * 2), bandH);
+
+          // Crisp vertical mortar + crenellation merlons on exposed top edge
+          if (ts >= 12) {
+            ctx.fillStyle = '#334155';
+            ctx.fillRect(px + Math.round(ts * 0.5), top + Math.round(wh * 0.56), 1, Math.max(2, wh - Math.round(wh * 0.56) - ins));
+            if (!wN) {
+              const mw = Math.max(2, Math.round(ts * 0.18));
+              const mh = Math.max(2, Math.round(ts * 0.16));
+              ctx.fillStyle = '#26161d';
+              ctx.fillRect(px + Math.round(ts * 0.12), top - mh + 1, mw + 1, mh + 1);
+              ctx.fillRect(px + Math.round(ts * 0.68), top - mh + 1, mw + 1, mh + 1);
+              ctx.fillStyle = '#cbd5e1';
+              ctx.fillRect(px + Math.round(ts * 0.12) + 1, top - mh + 2, Math.max(1, mw - 1), Math.max(1, mh - 1));
+              ctx.fillRect(px + Math.round(ts * 0.68) + 1, top - mh + 2, Math.max(1, mw - 1), Math.max(1, mh - 1));
+            }
+          }
+
+          // Visible battle cracks when damaged
+          const hpRatio = t.wallHp / WALL_MAX_HP;
+          if (hpRatio < 0.72) {
+            ctx.fillStyle = '#1f1018';
+            ctx.fillRect(px + Math.round(ts * 0.32), py + Math.round(ts * 0.36), 2, Math.max(2, Math.round(ts * 0.25)));
+            ctx.fillRect(px + Math.round(ts * 0.44), py + Math.round(ts * 0.52), 2, Math.max(2, Math.round(ts * 0.2)));
+          }
+          if (hpRatio < 0.4) {
+            ctx.fillStyle = '#1f1018';
+            ctx.fillRect(px + Math.round(ts * 0.62), py + Math.round(ts * 0.28), 2, Math.max(2, Math.round(ts * 0.36)));
+            ctx.fillStyle = '#f97316';
+            ctx.fillRect(px + Math.round(ts * 0.38), py + Math.round(ts * 0.48), 2, 2);
+          }
+
+          // Compact HP bar when damaged
+          if (hpRatio < 0.99 && ts >= 10) {
+            const barW = Math.max(10, ts - 2);
+            const barH = 3;
+            const bx = px + (ts - barW) / 2;
+            const by = Math.max(0, top - 6);
+            ctx.fillStyle = '#1a1116';
+            ctx.fillRect(bx, by, barW, barH);
+            ctx.fillStyle = hpRatio > 0.5 ? '#63c74d' : hpRatio > 0.25 ? '#feae34' : '#e43b44';
+            ctx.fillRect(bx + 0.5, by + 0.5, Math.max(1, (barW - 1) * hpRatio), barH - 1);
+          }
+        }
+
         // Stationed Border Garrison marker & pulsing intercept perimeter
         if (t.garrisonTroops > 0 && t.owner !== 0) {
           const pulse = 0.55 + 0.35 * Math.sin(this.animTime * 4.5 + x + y);
@@ -682,6 +770,34 @@ export class GameRenderer {
         ctx.arc(px + ts / 2, py + ts / 2, ts * 5, 0, Math.PI * 2);
         ctx.stroke();
         ctx.setLineDash([]);
+      } else if (tool === 'wall') {
+        const me = this.engine.localFactionId;
+        const check = canBuildWallOnTile(tiles, this.engine.factions[me], x, y);
+        ctx.fillStyle = check.ok ? 'rgba(99, 199, 77, 0.42)' : 'rgba(228, 59, 68, 0.42)';
+        ctx.fillRect(px, py, ts, ts);
+        ctx.strokeStyle = check.ok ? '#cbd5e1' : '#fca5a5';
+        ctx.lineWidth = 2;
+        ctx.strokeRect(px + 2, py + 2, Math.max(2, ts - 4), Math.max(2, ts - 4));
+        const label = check.ok
+          ? check.isRepair
+            ? `تعمیر دیوار · ${check.cost}`
+            : `دیوار مرزی · ${check.cost}`
+          : check.reason || 'ناممکن';
+        ctx.save();
+        ctx.font = 'bold 10px "Vazirmatn", sans-serif';
+        const tw = ctx.measureText(label).width;
+        const bx = px + ts / 2 - tw / 2 - 7;
+        const by = Math.max(4, py - 22);
+        ctx.fillStyle = 'rgba(15, 28, 42, 0.92)';
+        ctx.strokeStyle = check.ok ? '#cbd5e1' : '#e43b44';
+        ctx.lineWidth = 1.5;
+        ctx.fillRect(bx, by, tw + 14, 18);
+        ctx.strokeRect(bx, by, tw + 14, 18);
+        ctx.fillStyle = check.ok ? '#f8fafc' : '#fca5a5';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(label, px + ts / 2, by + 9);
+        ctx.restore();
       } else if (tool !== 'attack' && tool !== 'ally') {
         const me = this.engine.localFactionId;
         const check = canBuildOnTile(tiles, this.engine.factions[me], x, y, tool as BuildingType);

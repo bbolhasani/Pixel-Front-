@@ -433,3 +433,24 @@ export const PxMapThumb: React.FC<{ id: MapId }> = ({ id }) => (
     )}
   </svg>
 );
+
+export const PxWall: React.FC<IconProps> = ({ className = 'w-5 h-5', color = '#94a3b8' }) => (
+  <svg {...baseSvg(className)}>
+    <rect x="1" y="2" width="4" height="4" fill="#26161d" />
+    <rect x="6" y="2" width="4" height="4" fill="#26161d" />
+    <rect x="11" y="2" width="4" height="4" fill="#26161d" />
+    <rect x="1" y="4" width="14" height="11" fill="#26161d" />
+    <rect x="2" y="3" width="2" height="2" fill="#cbd5e1" />
+    <rect x="7" y="3" width="2" height="2" fill="#cbd5e1" />
+    <rect x="12" y="3" width="2" height="2" fill="#cbd5e1" />
+    <rect x="2" y="5" width="12" height="2" fill="#00a8f0" />
+    <rect x="2" y="7" width="12" height="7" fill={color} />
+    <rect x="2" y="7" width="5" height="3" fill="#cbd5e1" />
+    <rect x="8" y="7" width="6" height="3" fill="#94a3b8" />
+    <rect x="2" y="10" width="12" height="1" fill="#334155" />
+    <rect x="5" y="11" width="6" height="3" fill="#64748b" />
+    <rect x="7" y="7" width="1" height="3" fill="#334155" />
+    <rect x="4" y="11" width="1" height="3" fill="#334155" />
+    <rect x="11" y="11" width="1" height="3" fill="#334155" />
+  </svg>
+);

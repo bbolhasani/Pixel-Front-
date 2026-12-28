@@ -147,7 +147,7 @@ export type BuildingType =
   | 'port'
   | 'silo';
 
-export type ToolMode = 'attack' | 'deploy' | 'garrison' | 'city' | 'factory' | 'barracks' | 'defense' | 'port' | 'silo' | 'missile' | 'ally' | 'ping';
+export type ToolMode = 'attack' | 'deploy' | 'garrison' | 'wall' | 'city' | 'factory' | 'barracks' | 'defense' | 'port' | 'silo' | 'missile' | 'ally' | 'ping';
 
 export type DeployMode = 'tank' | 'ship' | 'air';
 
@@ -322,6 +322,8 @@ export type ClientAction =
   | { type: 'garrison'; tx: number; ty: number; ratio: number }
   | { type: 'recallGarrison'; tx: number; ty: number }
   | { type: 'build'; tx: number; ty: number; building: BuildingType }
+  | { type: 'wall'; tx: number; ty: number }
+  | { type: 'removeWall'; tx: number; ty: number }
   | { type: 'missile'; tx: number; ty: number; count: number; bombType: BombType }
   | { type: 'ability' }
   | { type: 'tech'; techId: TechId }
@@ -337,6 +339,7 @@ export interface CompactTileDelta {
   fire: number;
   emp: number;
   crater: number;
+  wall?: number;
 }
 
 export interface GameSyncPayload {
@@ -602,6 +605,10 @@ export const BOMB_LIST: BombDef[] = [
 export const MISSILE_COST = 120;
 export const MISSILE_BLAST_RADIUS = 2; // Chebyshev radius in tiles -> 5x5 impact zone
 
+export const WALL_COST = 15;
+export const WALL_REPAIR_COST = 8;
+export const WALL_MAX_HP = 100;
+
 export const MAP_WIDTH = 96;
 export const MAP_HEIGHT = 56;
 export const VICTORY_LAND_SHARE = 0.72; // 72% of all land tiles wins!
@@ -647,6 +654,8 @@ export interface Tile {
   captureFlash: number; // >0 shows crisp highlight on capture
   defenseBonus: number; // computed from terrain/building
   garrisonTroops: number; // stationed border army ready to auto-counterattack!
+  hasWall: boolean;       // player/bot-built fortified border wall block
+  wallHp: number;         // 0..WALL_MAX_HP; blocks enemy passage until breached
   decor: 0 | 1 | 2 | 3 | 4; // 0=none, 1=flowers, 2=pebbles, 3=tuft, 4=sand/meadow patch
 }
 

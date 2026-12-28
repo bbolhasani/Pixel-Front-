@@ -281,6 +281,8 @@ export function generateMap(mapId: MapId, seed = 42): GeneratedMap {
         captureFlash: 0,
         defenseBonus: terrain === 'mountain' ? 2.15 : terrain === 'forest' ? 1.32 : 1.0,
         garrisonTroops: 0,
+        hasWall: false,
+        wallHp: 0,
         decor,
       });
     }

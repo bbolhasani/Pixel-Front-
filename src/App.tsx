@@ -34,11 +34,20 @@ export default function App() {
   const engineRef = useRef<GameEngine | null>(null);
   const rendererRef = useRef<GameRenderer | null>(null);
   const mpRef = useRef<MultiplayerClient | null>(null);
-  const dragRef = useRef<{ active: boolean; lastX: number; lastY: number; moved: boolean }>({
+  const dragRef = useRef<{
+    active: boolean;
+    lastX: number;
+    lastY: number;
+    moved: boolean;
+    paintingWall?: boolean;
+    lastWallKey?: string;
+  }>({
     active: false,
     lastX: 0,
     lastY: 0,
     moved: false,
+    paintingWall: false,
+    lastWallKey: '',
   });
   const keysRef = useRef<Set<string>>(new Set());
 
@@ -94,6 +103,12 @@ export default function App() {
         }
         case 'build':
           engine.buildStructure(fromSlot, action.tx, action.ty, action.building);
+          break;
+        case 'wall':
+          engine.buildWall(fromSlot, action.tx, action.ty);
+          break;
+        case 'removeWall':
+          engine.removeWall(fromSlot, action.tx, action.ty);
           break;
         case 'missile':
           engine.launchMissile(fromSlot, action.tx, action.ty, action.count, action.bombType);
@@ -237,6 +252,7 @@ export default function App() {
         if (code === 'KeyQ') { engine.setTool('attack'); setSnapshot(engine.getSnapshot()); }
         else if (code === 'KeyU') { engine.setTool('deploy'); setSnapshot(engine.getSnapshot()); }
         else if (code === 'KeyX') { engine.setTool('garrison'); setSnapshot(engine.getSnapshot()); }
+        else if (code === 'KeyL') { engine.setTool('wall'); setSnapshot(engine.getSnapshot()); }
         else if (code === 'KeyC') { engine.setTool('city'); setSnapshot(engine.getSnapshot()); }
         else if (code === 'KeyE') { engine.setTool('factory'); setSnapshot(engine.getSnapshot()); }
         else if (code === 'KeyB') { engine.setTool('barracks'); setSnapshot(engine.getSnapshot()); }
@@ -328,13 +344,40 @@ export default function App() {
     };
   }, []);
 
+  const tryPaintWall = (clientX: number, clientY: number) => {
+    const renderer = rendererRef.current;
+    const engine = engineRef.current;
+    const mp = mpRef.current;
+    if (!renderer || !engine || engine.phase !== 'playing') return;
+    const tile = renderer.screenToTile(clientX, clientY);
+    if (!tile) return;
+    const key = `${tile.x},${tile.y}`;
+    if (dragRef.current.lastWallKey === key) return;
+    dragRef.current.lastWallKey = key;
+    if (engine.isMultiplayer && mp) {
+      mp.sendAction({ type: 'wall', tx: tile.x, ty: tile.y });
+    } else {
+      const ok = engine.buildWall(engine.localFactionId, tile.x, tile.y);
+      if (ok) setSnapshot(engine.getSnapshot());
+    }
+  };
+
   const handlePointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    const engine = engineRef.current;
+    const paintingWall = Boolean(
+      e.button === 0 && engine && engine.phase === 'playing' && engine.activeTool === 'wall' && !e.altKey
+    );
     dragRef.current = {
       active: true,
       lastX: e.clientX,
       lastY: e.clientY,
       moved: false,
+      paintingWall,
+      lastWallKey: '',
     };
+    if (paintingWall) {
+      tryPaintWall(e.clientX, e.clientY);
+    }
   };
 
   const handlePointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
@@ -346,6 +389,11 @@ export default function App() {
     engine.hoverTile = tile;
 
     if (dragRef.current.active) {
+      if (dragRef.current.paintingWall) {
+        dragRef.current.moved = true;
+        tryPaintWall(e.clientX, e.clientY);
+        return;
+      }
       const dx = e.clientX - dragRef.current.lastX;
       const dy = e.clientY - dragRef.current.lastY;
       if (Math.hypot(dx, dy) > 6 || dragRef.current.moved) {
@@ -362,8 +410,12 @@ export default function App() {
     const engine = engineRef.current;
     const mp = mpRef.current;
     const wasMoved = dragRef.current.moved;
+    const wasPaintingWall = dragRef.current.paintingWall;
     dragRef.current.active = false;
     dragRef.current.moved = false;
+    dragRef.current.paintingWall = false;
+    dragRef.current.lastWallKey = '';
+    if (wasPaintingWall) return;
 
     if (!wasMoved && e.button === 0 && renderer && engine && engine.phase === 'playing') {
       const tile = renderer.screenToTile(e.clientX, e.clientY);
@@ -409,6 +461,8 @@ export default function App() {
           if (targetTile && targetTile.owner > 0 && targetTile.owner !== me) {
             mp.sendAction({ type: 'ally', targetId: targetTile.owner });
           }
+        } else if (engine.activeTool === 'wall') {
+          mp.sendAction({ type: 'wall', tx: tile.x, ty: tile.y });
         } else {
           mp.sendAction({
             type: 'build',
@@ -671,7 +725,14 @@ export default function App() {
                 mpRef.current.sendAction({ type: 'recallGarrison', tx: tile.x, ty: tile.y });
                 return;
               }
+              if (t && t.owner === engine.localFactionId && t.hasWall) {
+                mpRef.current.sendAction({ type: 'removeWall', tx: tile.x, ty: tile.y });
+                return;
+              }
             } else if (tile && engine.recallGarrison(tile.x, tile.y)) {
+              setSnapshot(engine.getSnapshot());
+              return;
+            } else if (tile && engine.removeWall(engine.localFactionId, tile.x, tile.y)) {
               setSnapshot(engine.getSnapshot());
               return;
             }

@@ -17,6 +17,7 @@ import {
   TechId,
   ToolMode,
   VICTORY_LAND_SHARE,
+  WALL_COST,
   WEATHERS,
 } from '../game/types';
 import {
@@ -39,6 +40,7 @@ import {
   PxSound,
   PxTank,
   PxUsers,
+  PxWall,
   PxWeather,
 } from './PixelIcons';
 import { HeroPortrait } from './HeroPortrait';
@@ -218,6 +220,15 @@ export const Hud: React.FC<HudProps> = ({
       group: 'action',
     },
     {
+      id: 'wall',
+      label: 'دیوار',
+      cost: WALL_COST,
+      hotkey: 'L',
+      desc: 'بلوک مرزی مقاوم (بکشید تا دیوار بسازید · کلیک راست: حذف)',
+      icon: <PxWall className="w-5 h-5" color="#94a3b8" />,
+      group: 'action',
+    },
+    {
       id: 'city',
       label: 'شهر',
       cost: BUILDING_CONFIG.city.cost,
@@ -323,7 +334,7 @@ export const Hud: React.FC<HudProps> = ({
           onSetTool(t.id);
         }}
         title={`${t.label} [${t.hotkey}] — ${t.desc}`}
-        className={`tactical-btn relative flex flex-col items-center justify-center min-w-[48px] xl:min-w-[54px] px-1 py-1 cursor-pointer shrink-0 ${
+        className={`tactical-btn relative flex flex-col items-center justify-center min-w-[44px] xl:min-w-[50px] px-1 py-1 cursor-pointer shrink-0 ${
           isSelected
             ? 'bg-[#008fd0] text-white px-active-ring -translate-y-0.5'
             : locked

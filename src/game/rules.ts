@@ -15,6 +15,9 @@ import {
   PLAYABLE_FACTIONS,
   Tile,
   VICTORY_LAND_SHARE,
+  WALL_COST,
+  WALL_MAX_HP,
+  WALL_REPAIR_COST,
 } from './types';
 
 export const NEIGHBORS_4 = [
@@ -274,7 +277,48 @@ export function computeTileDefenseBonus(tile: Tile): number {
   else if (tile.building === 'factory' || tile.building === 'silo' || tile.building === 'port') base += 0.25;
 
   if (tile.garrisonTroops > 0) base += 0.6;
+  if (tile.hasWall && tile.wallHp > 0) base += 1.8;
   return base;
+}
+
+/**
+ * Applies siege/blast damage to a border wall block. Returns true if the wall was destroyed.
+ */
+export function damageWall(tile: Tile, dmg: number): boolean {
+  if (!tile.hasWall || tile.wallHp <= 0) return false;
+  tile.wallHp = Math.max(0, tile.wallHp - Math.max(0, dmg));
+  if (tile.wallHp <= 0) {
+    tile.hasWall = false;
+    tile.wallHp = 0;
+    tile.defenseBonus = computeTileDefenseBonus(tile);
+    return true;
+  }
+  return false;
+}
+
+/**
+ * Checks whether a faction can build or repair a border wall block on tile (x, y).
+ */
+export function canBuildWallOnTile(
+  tiles: Tile[],
+  faction: FactionState,
+  x: number,
+  y: number
+): { ok: boolean; isRepair?: boolean; cost?: number; reason?: string } {
+  if (!inBounds(x, y)) return { ok: false, reason: 'خارج از نقشه' };
+  const tile = tiles[tileIndex(x, y)];
+  if (tile.owner !== faction.id) return { ok: false, reason: 'دیوار فقط داخل قلمرو خودتان ساخته می‌شود' };
+  if (tile.terrain === 'water') return { ok: false, reason: 'روی آب قابل ساخت نیست' };
+  if (tile.building !== null) return { ok: false, reason: 'روی ساختمان نمی‌توان دیوار ساخت' };
+  if (tile.hasWall && tile.wallHp >= WALL_MAX_HP) {
+    return { ok: false, reason: 'این خانه دیوار سالم دارد' };
+  }
+  const isRepair = tile.hasWall && tile.wallHp > 0 && tile.wallHp < WALL_MAX_HP;
+  const cost = isRepair ? WALL_REPAIR_COST : WALL_COST;
+  if (faction.gold < cost) {
+    return { ok: false, isRepair, cost, reason: `برای ${isRepair ? 'تعمیر' : 'ساخت'} دیوار به ${cost} طلا نیاز دارید` };
+  }
+  return { ok: true, isRepair, cost };
 }
 
 /**
@@ -416,12 +460,15 @@ export function recomputeFactionStats(
     // OpenFront-style logistic S-curve peaking near 45% fill
     const sCurve = 0.55 + Math.max(0.15, Math.sin(ratio * Math.PI) * 1.15);
     const baseGrowth = (10 + Math.sqrt(f.tilesOwned) * 3.8 + f.cities * 6.5 + f.barracks * 4.5) * sCurve;
-    const growthMult = (hero ? hero.growthMult : diffCfg.botGrowthMult) * globalGrowthMult;
+    const isBot = fid !== 1;
+    const growthMult =
+      (hero ? hero.growthMult * (isBot ? diffCfg.botGrowthMult : 1) : diffCfg.botGrowthMult) * globalGrowthMult;
     f.troopsPerSec = ratio >= 0.995 ? 0 : baseGrowth * growthMult;
 
     // Deliberately low & strategic gold income rate!
     const rawGold = 0.8 + f.tilesOwned * 0.03 + f.factories * 2.8 + f.ports * 1.4 + f.cities * 0.4;
-    const goldMult = (hero ? hero.goldMult : diffCfg.botGoldMult) * globalGoldMult;
+    const goldMult =
+      (hero ? hero.goldMult * (isBot ? diffCfg.botGoldMult : 1) : diffCfg.botGoldMult) * globalGoldMult;
     f.goldPerSec = rawGold * goldMult;
 
     if (f.tilesOwned > f.peakTiles) f.peakTiles = f.tilesOwned;
@@ -490,6 +537,7 @@ export function canBuildOnTile(
     return { ok: false, reason: 'روی کوه فقط پست دفاعی یا سیلو ساخته می‌شود' };
   }
   if (tile.building !== null) return { ok: false, reason: 'این خانه ساختمان دارد' };
+  if (tile.hasWall && tile.wallHp > 0) return { ok: false, reason: 'ابتدا دیوار این خانه را بردارید' };
 
   const meta = BUILDING_CONFIG[building];
   if (meta.requiresCoast && !isCoastalTile(tiles, x, y)) {

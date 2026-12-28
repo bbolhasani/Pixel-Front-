@@ -3,9 +3,11 @@ import { generateMap, inBounds, tileIndex } from './mapGen';
 import {
   bordersFaction,
   canBuildOnTile,
+  canBuildWallOnTile,
   computeCaptureCost,
   computeDefenseAuraBonus,
   computeTileDefenseBonus,
+  damageWall,
   evaluateMatchOutcome,
   findAdjacentWaterTile,
   findAnyCoastNearTarget,
@@ -61,6 +63,8 @@ import {
   TECHS,
   Tile,
   ToolMode,
+  WALL_COST,
+  WALL_MAX_HP,
   WEATHER_LIST,
   WeatherKind,
   WEATHERS,
@@ -313,7 +317,7 @@ export class GameEngine {
       // Give initial fair breathing room
       this.factions[fid].aiCooldown = demoMode ? 0.5 + Math.random() * 0.8 : 1.6 + Math.random() * 1.1;
       this.factions[fid].aiBuildCooldown = 4.2 + Math.random() * 3.0;
-      this.factions[fid].aiMissileCooldown = 22 + Math.random() * 10;
+      this.factions[fid].aiMissileCooldown = 14 + Math.random() * 6;
     }
 
     this.attacks = [];
@@ -465,7 +469,8 @@ export class GameEngine {
 
   public getMissileCost(fid: FactionId, bombType?: BombType): number {
     const bt = bombType ?? (fid === this.localFactionId ? this.selectedBombType : 'tactical');
-    const h = this.humanSlots.has(fid) ? HEROES[this.factionHeroes[fid] ?? 'iron'] : null;
+    const heroKey = this.factionHeroes[fid] ?? (fid === this.localFactionId ? this.heroId : 'iron');
+    const h = HEROES[heroKey];
     return Math.round(BOMBS[bt].cost * (h ? h.missileCostMult : 1));
   }
 
@@ -825,6 +830,12 @@ export class GameEngine {
       return;
     }
 
+    if (this.activeTool === 'wall') {
+      const ok = this.buildWall(me, tx, ty);
+      if (!ok) sound.playError();
+      return;
+    }
+
     // Building placement tool
     const bType = this.activeTool as BuildingType;
     const check = canBuildOnTile(this.tiles, player, tx, ty, bType);
@@ -835,6 +846,58 @@ export class GameEngine {
     }
     this.buildStructure(me, tx, ty, bType);
     sound.playBuild();
+  }
+
+  public buildWall(fid: FactionId, tx: number, ty: number): boolean {
+    if (this.phase !== 'playing' && !this.demoMode) return false;
+    const f = this.factions[fid];
+    if (!f.alive) return false;
+    const check = canBuildWallOnTile(this.tiles, f, tx, ty);
+    if (!check.ok) {
+      if (fid === this.localFactionId && !this.serverControlled && !this.demoMode && check.reason) {
+        this.pushNotification(check.reason, '#fca5a5');
+      }
+      return false;
+    }
+    const tile = this.tiles[tileIndex(tx, ty)];
+    const cost = check.cost ?? WALL_COST;
+    f.gold -= cost;
+    tile.hasWall = true;
+    tile.wallHp = WALL_MAX_HP;
+    tile.captureFlash = 0.65;
+    tile.defenseBonus = computeTileDefenseBonus(tile);
+    for (let i = 0; i < 6; i++) {
+      this.spawnParticle(
+        tx + 0.2 + Math.random() * 0.6,
+        ty + 0.2 + Math.random() * 0.6,
+        (Math.random() - 0.5) * 1.6,
+        -0.5 - Math.random() * 0.8,
+        i % 2 === 0 ? '#cbd5e1' : FACTIONS[fid].borderHex,
+        0.13,
+        0.32
+      );
+    }
+    if (fid === this.localFactionId && !this.serverControlled && !this.demoMode) {
+      sound.playBuild();
+      this.addFloatingText(tx + 0.5, ty, check.isRepair ? 'تعمیر دیوار' : 'دیوار', '#cbd5e1');
+    }
+    return true;
+  }
+
+  public removeWall(fid: FactionId, tx: number, ty: number): boolean {
+    if (!inBounds(tx, ty)) return false;
+    const tile = this.tiles[tileIndex(tx, ty)];
+    if (tile.owner !== fid || !tile.hasWall) return false;
+    const refund = tile.wallHp >= 50 ? Math.floor(WALL_COST * 0.5) : 0;
+    tile.hasWall = false;
+    tile.wallHp = 0;
+    tile.defenseBonus = computeTileDefenseBonus(tile);
+    if (refund > 0) this.factions[fid].gold += refund;
+    if (fid === this.localFactionId && !this.serverControlled && !this.demoMode) {
+      sound.playBuild();
+      this.addFloatingText(tx + 0.5, ty, refund > 0 ? `+${refund} طلا` : 'حذف دیوار', '#fde68a');
+    }
+    return true;
   }
 
   public toggleAllianceFor(fid: FactionId, targetId: FactionId) {
@@ -1039,7 +1102,7 @@ export class GameEngine {
     if (fid === 1) {
       this.addFloatingText(tx + 0.5, ty, BUILDING_CONFIG[type].name, '#fde68a');
     }
-    recomputeFactionStats(this.tiles, this.factions, this.difficulty, this.heroId);
+    recomputeFactionStats(this.tiles, this.factions, this.difficulty, this.heroId, this.factionHeroes);
     return true;
   }
 
@@ -1157,7 +1220,7 @@ export class GameEngine {
       });
     }
 
-    if (fid === 1) {
+    if (fid === this.localFactionId && !this.demoMode) {
       if (bt === 'nuclear') {
         this.pushBanner('بمب‌افکن اتمی به پرواز درآمد!', 'هشدار انفجار فوق‌سنگین', '#fde047', 2.4);
       }
@@ -1165,8 +1228,18 @@ export class GameEngine {
         count > 1 ? `شلیک همزمان ${count} بمب ${def.name} آغاز شد!` : `بمب ${def.name} شلیک شد!`,
         def.accentHex
       );
-    } else {
-      this.pushNotification(`هشدار! ${FACTIONS[fid].name} ${count > 1 ? `${count} بمب` : 'بمب'} ${def.name} شلیک کرد!`, '#fca5a5');
+    } else if (!this.demoMode) {
+      const targetOwner = this.tiles[tileIndex(tx, ty)]?.owner ?? 0;
+      const targetLabel =
+        targetOwner === this.localFactionId
+          ? 'به سمت قلمرو شما'
+          : targetOwner !== 0 && targetOwner !== fid
+          ? `به سمت ${this.factionNames[targetOwner] || FACTIONS[targetOwner].name}`
+          : '';
+      this.pushNotification(
+        `هشدار! ${FACTIONS[fid].name} ${count > 1 ? `${count} بمب` : 'بمب'} ${def.name} ${targetLabel} شلیک کرد!`,
+        targetOwner === this.localFactionId ? '#fca5a5' : '#fde68a'
+      );
     }
     return true;
   }
@@ -1548,6 +1621,32 @@ export class GameEngine {
         this.addFloatingText(tx + 0.5, ty + 0.1, `+${troops} پشتیبانی`, burstColor);
       }
       return;
+    }
+
+    // Tanks & coastal ships deal heavy siege damage directly against enemy border walls!
+    if (tile.hasWall && tile.wallHp > 0 && tile.owner !== owner && mode !== 'air') {
+      const wallDmg = mode === 'tank' ? 75 + Math.round(troops * 0.8) : 45 + Math.round(troops * 0.4);
+      const broke = damageWall(tile, wallDmg);
+      if (!this.demoMode) {
+        this.addFloatingText(tx + 0.5, ty - 0.15, broke ? 'دیوار فروریخت!' : `تخریب دیوار -${Math.round(wallDmg)}`, '#feae34');
+        if (!this.serverControlled) sound.playExplosion();
+        this.trauma = Math.min(1, this.trauma + (broke ? 0.35 : 0.18));
+      }
+      for (let p = 0; p < (broke ? 16 : 9); p++) {
+        this.spawnParticle(
+          tx + 0.5,
+          ty + 0.5,
+          (Math.random() - 0.5) * 3.8,
+          (Math.random() - 0.5) * 3.8 - 0.6,
+          p % 2 === 0 ? '#94a3b8' : '#feae34',
+          0.18,
+          0.48
+        );
+      }
+      if (!broke) {
+        return;
+      }
+      troops = Math.max(8, Math.round(troops * 0.78));
     }
 
     // Enemy or neutral landing: establish immediate foothold capture wave (isNaval allows non-adjacent beachhead!)
@@ -2148,7 +2247,8 @@ export class GameEngine {
           if (tile.terrain === 'water' || tile.owner === atk.attacker) continue;
 
           // Verify we're still adjacent or this is a beachhead wave
-          if (!atk.isNaval && !bordersFaction(this.tiles, tile.x, tile.y, atk.attacker)) {
+          const wasNaval = atk.isNaval;
+          if (!wasNaval && !bordersFaction(this.tiles, tile.x, tile.y, atk.attacker)) {
             continue;
           }
           atk.isNaval = false; // subsequent expansions must spread adjacently
@@ -2189,6 +2289,55 @@ export class GameEngine {
             }
           }
 
+          // Fortified border wall blocks normal capture until breached by sustained troops, tanks, or missiles!
+          if (tile.hasWall && tile.wallHp > 0 && defOwner !== atk.attacker) {
+            const wallPower = Math.min(atk.troops, 44) * (atkArtillery ? 0.65 : 0.45) * (tile.empTimer > 0 ? 1.5 : 1.0);
+            const siegeCost = Math.min(atk.troops, Math.max(14, wallPower * (defArmor ? 1.55 : 1.25)));
+            atk.troops -= siegeCost;
+            if (defState && defState.alive) {
+              defState.troops = Math.max(0, defState.troops - wallPower * 0.25);
+            }
+            const broke = damageWall(tile, wallPower);
+            for (let p = 0; p < (broke ? 14 : 6); p++) {
+              this.spawnParticle(
+                tile.x + 0.5,
+                tile.y + 0.5,
+                (Math.random() - 0.5) * (broke ? 3.8 : 2.2),
+                (Math.random() - 0.5) * (broke ? 3.8 : 2.2) - 0.4,
+                p % 2 === 0 ? '#cbd5e1' : '#f97316',
+                broke ? 0.19 : 0.14,
+                0.42
+              );
+            }
+            if (!broke) {
+              if (atk.troops > 1) {
+                // Keep besieging the wall on the next tick until it breaks or wave exhausts
+                atk.isNaval = wasNaval;
+                atk.frontier.unshift(nextIdx);
+              }
+              if ((atk.attacker === this.localFactionId || defOwner === this.localFactionId) && !this.demoMode && Math.random() < 0.35) {
+                this.addFloatingText(tile.x + 0.5, tile.y - 0.1, 'مقاومت دیوار!', '#cbd5e1');
+              }
+              break;
+            }
+            if (!this.demoMode) {
+              this.addFloatingText(tile.x + 0.5, tile.y - 0.15, 'دیوار فروریخت!', '#feae34');
+              this.shockwaves.push({
+                x: tile.x + 0.5,
+                y: tile.y + 0.5,
+                radius: 0.2,
+                maxRadius: 2.0,
+                color: '#cbd5e1',
+                life: 0.4,
+                maxLife: 0.4,
+              });
+              if (defOwner === this.localFactionId) {
+                this.pushNotification('یکی از دیوارهای مرزی شما فروریخت!', '#fca5a5');
+                this.trauma = Math.min(1, this.trauma + 0.3);
+              }
+            }
+          }
+
           if (atk.troops < cost) {
             if (defState && defState.alive) {
               defState.troops = Math.max(0, defState.troops - atk.troops * 0.45);
@@ -2220,6 +2369,8 @@ export class GameEngine {
           const wasBuilding = tile.building;
           tile.owner = atk.attacker;
           tile.garrisonTroops = 0;
+          tile.hasWall = false;
+          tile.wallHp = 0;
           tile.defenseBonus = computeTileDefenseBonus(tile);
           tile.captureFlash = 1.0;
           this.factions[atk.attacker].capturesCount++;
@@ -2395,8 +2546,53 @@ export class GameEngine {
         arrived = u.progress >= 1;
       }
 
-      // Live travel trails for dispatched tanks and airplanes
+      // Live travel trails & wall-breaching ram for dispatched tanks
       if (u.deployMode === 'tank') {
+        const tx = Math.floor(u.x);
+        const ty = Math.floor(u.y);
+        if (inBounds(tx, ty)) {
+          const curTile = this.tiles[tileIndex(tx, ty)];
+          if (
+            curTile.hasWall &&
+            curTile.wallHp > 0 &&
+            curTile.owner !== 0 &&
+            curTile.owner !== u.owner &&
+            !(this.factions[u.owner].allies[curTile.owner] && this.factions[u.owner].allies[curTile.owner]! > 0)
+          ) {
+            const payload = u.payloadTroops ?? 20;
+            const tankDmg = 70 + Math.min(60, Math.round(payload * 0.8));
+            const broke = damageWall(curTile, tankDmg);
+            this.shockwaves.push({
+              x: tx + 0.5,
+              y: ty + 0.5,
+              radius: 0.2,
+              maxRadius: 2.2,
+              color: '#feae34',
+              life: 0.45,
+              maxLife: 0.45,
+            });
+            for (let p = 0; p < (broke ? 16 : 9); p++) {
+              this.spawnParticle(
+                tx + 0.5,
+                ty + 0.5,
+                (Math.random() - 0.5) * 4.0,
+                (Math.random() - 0.5) * 4.0 - 0.5,
+                p % 2 === 0 ? '#cbd5e1' : '#f97316',
+                0.18,
+                0.48
+              );
+            }
+            if (!this.demoMode) {
+              this.addFloatingText(tx + 0.5, ty - 0.15, broke ? 'دیوار با تانک شکسته شد!' : 'ضربه تانک به دیوار!', '#feae34');
+              if (!this.serverControlled) sound.playExplosion();
+            }
+            u.payloadTroops = Math.max(6, Math.round(payload * 0.8));
+            if (!broke) {
+              this.units.splice(i, 1);
+              continue;
+            }
+          }
+        }
         u.dustAccum = (u.dustAccum ?? 0) + dt;
         if (u.dustAccum >= 0.08) {
           u.dustAccum = 0;
@@ -2760,10 +2956,11 @@ export class GameEngine {
       }
 
       if (m.bombType === 'emp') {
-        // EMP leaves land & buildings intact, silences AA turrets and drops shields!
+        // EMP leaves land & buildings intact, silences AA turrets and weakens walls!
         if (tile.owner !== m.owner) {
           tile.empTimer = 15;
           tile.garrisonTroops = Math.max(0, tile.garrisonTroops * 0.45);
+          if (tile.hasWall && tile.wallHp > 0) damageWall(tile, 20);
           tile.captureFlash = 0.85;
         }
         continue;
@@ -2773,6 +2970,13 @@ export class GameEngine {
       tile.captureFlash = 1.0;
       if (m.bombType === 'napalm') {
         tile.fireTimer = 12;
+      }
+
+      // Missiles smash or heavily damage border wall blocks!
+      if (tile.hasWall && tile.wallHp > 0) {
+        const wallBlastDmg =
+          m.bombType === 'nuclear' ? 999 : m.bombType === 'cluster' ? 110 : m.bombType === 'tactical' ? 105 : 65;
+        damageWall(tile, wallBlastDmg);
       }
 
       // Cluster shreds garrisons & light structures but spares fortified HQs/silos
@@ -2924,31 +3128,45 @@ export class GameEngine {
       const archetype = FACTIONS[fid].archetype ?? 'expansionist';
       const decisionDt = dt * diffCfg.botDecisionRate;
 
+      // Always count down missile cooldown (never freeze waiting for gold!)
+      if (this.elapsed > 14) {
+        bot.aiMissileCooldown -= decisionDt;
+      }
+      const minBombCost = this.getMissileCost(fid, 'cluster');
+      // Reserve gold when a silo is ready and a missile strike is due soon so builds/techs don't starve missiles!
+      const savingForMissile =
+        bot.silos > 0 &&
+        this.elapsed > 16 &&
+        bot.aiMissileCooldown <= 9 &&
+        bot.gold < minBombCost;
+
       // 1. Commander Active Ability (uses iron/economist/admiral/striker special powers!)
       this.aiAbilityCd[fid] -= decisionDt;
-      if (this.aiAbilityCd[fid] <= 0 && this.elapsed > 10 && this.factionCooldowns[fid] <= 0) {
-        this.aiAbilityCd[fid] = archetype === 'aggressive' ? 10 : 13;
+      if (this.aiAbilityCd[fid] <= 0 && this.elapsed > 8 && this.factionCooldowns[fid] <= 0) {
+        this.aiAbilityCd[fid] = archetype === 'aggressive' ? 9 : 12;
         this.botTryAbility(fid);
       }
 
       // 2. Military Tech Upgrades (armor, artillery, supersonic)
       this.aiTechCd[fid] -= decisionDt;
-      if (this.aiTechCd[fid] <= 0 && this.elapsed > 18) {
-        this.aiTechCd[fid] = archetype === 'fortress' ? 9 : 12;
+      if (this.aiTechCd[fid] <= 0 && this.elapsed > 18 && !savingForMissile) {
+        this.aiTechCd[fid] = archetype === 'fortress' ? 10 : 13;
         this.botTryTech(fid, archetype);
       }
 
-      // 3. Build ALL 6 structure types (prioritizing frontline defenses, ports, factories, barracks, silos)
+      // 3. Build ALL 6 structure types + Border Walls (prioritizing silo rebuild when silos === 0)
       bot.aiBuildCooldown -= decisionDt;
       if (bot.aiBuildCooldown <= 0) {
-        bot.aiBuildCooldown = archetype === 'fortress' ? 4.2 : 5.8;
-        this.botTryBuild(fid, archetype);
+        bot.aiBuildCooldown = archetype === 'fortress' ? 4.2 : 5.4;
+        if (!savingForMissile || bot.silos === 0) {
+          this.botTryBuild(fid, archetype);
+        }
       }
 
       // 4. Frontline Border Garrisons
       this.aiGarrisonCd[fid] -= decisionDt;
       if (this.aiGarrisonCd[fid] <= 0 && this.elapsed > 12) {
-        this.aiGarrisonCd[fid] = archetype === 'fortress' ? 6.5 : 10.5;
+        this.aiGarrisonCd[fid] = archetype === 'fortress' ? 6.5 : 10.0;
         this.botTryGarrison(fid);
       }
 
@@ -2956,24 +3174,30 @@ export class GameEngine {
       this.aiCrateCd[fid] -= decisionDt;
       if (this.aiCrateCd[fid] <= 0 && this.supplyCrates.length > 0) {
         this.aiCrateCd[fid] = 4.0;
-        this.botTryCrate(fid);
+        this.botTryCrate(fid, savingForMissile);
       }
 
       // 6. All 5 Bomb Types + Multi-Missile Salvos from Silos
-      const minBombCost = this.getMissileCost(fid, 'cluster');
-      if (bot.silos > 0 && bot.gold >= minBombCost + 20 && this.elapsed > 22) {
-        bot.aiMissileCooldown -= decisionDt;
-        if (bot.aiMissileCooldown <= 0) {
-          bot.aiMissileCooldown = archetype === 'fortress' ? 17 : 23;
-          this.botTryMissile(fid);
+      if (bot.silos > 0 && this.elapsed > 16 && bot.aiMissileCooldown <= 0) {
+        const launched = this.botTryMissile(fid);
+        if (launched) {
+          bot.aiMissileCooldown =
+            archetype === 'aggressive'
+              ? 12 + Math.random() * 4
+              : archetype === 'fortress'
+              ? 14 + Math.random() * 4
+              : 15 + Math.random() * 5;
+        } else {
+          // Retry promptly once gold arrives instead of stalling a full cycle
+          bot.aiMissileCooldown = 3.0;
         }
       }
 
       // 7. Special Troop Dispatch (air paratroopers, ship coastal landings, tank convoys!)
       this.aiDispatchCd[fid] -= decisionDt;
-      if (this.aiDispatchCd[fid] <= 0 && this.elapsed > 16) {
-        this.aiDispatchCd[fid] = archetype === 'aggressive' ? 12 : 16;
-        this.botTryDispatch(fid, archetype);
+      if (this.aiDispatchCd[fid] <= 0 && this.elapsed > 14) {
+        this.aiDispatchCd[fid] = archetype === 'aggressive' ? 11 : 15;
+        this.botTryDispatch(fid, archetype, savingForMissile);
       }
 
       // 8. Temporary Bot-to-Bot Diplomacy against dominant leader
@@ -3050,7 +3274,7 @@ export class GameEngine {
     this.deployGarrison(fid, chosen.x, chosen.y, 0.2);
   }
 
-  private botTryCrate(fid: FactionId) {
+  private botTryCrate(fid: FactionId, savingForMissile = false) {
     const bot = this.factions[fid];
     if (bot.troops < 26) return;
     const ready = this.supplyCrates.filter((c) => c.dropProgress >= 0.85);
@@ -3064,38 +3288,56 @@ export class GameEngine {
 
     if (bordersFaction(this.tiles, crate.x, crate.y, fid)) {
       this.launchAttack(fid, crate.x, crate.y, 0.3);
-    } else if (bot.gold >= this.getDeployCost(fid, 'air') + 15) {
+    } else if (!savingForMissile && bot.gold >= this.getDeployCost(fid, 'air') + 10) {
       this.dispatchTroops(fid, crate.x, crate.y, 0.24, 'air');
     } else if (dist < 22) {
       this.dispatchTroops(fid, crate.x, crate.y, 0.26, 'tank');
     }
   }
 
-  private botTryDispatch(fid: FactionId, archetype: 'expansionist' | 'aggressive' | 'fortress') {
+  private botTryDispatch(
+    fid: FactionId,
+    archetype: 'expansionist' | 'aggressive' | 'fortress',
+    savingForMissile = false
+  ) {
     const bot = this.factions[fid];
-    if (bot.troops < Math.max(60, bot.maxTroops * 0.34)) return;
+    if (bot.troops < Math.max(55, bot.maxTroops * 0.3)) return;
 
-    // Choose target: enemy buildings/weak flanks or neutral cities/factories
+    // Choose target: enemy border walls (to smash them with tanks!), buildings, weak flanks, or neutral hubs
     const interesting = this.tiles.filter(
       (t) =>
         t.terrain !== 'water' &&
         t.owner !== fid &&
         !(bot.allies[t.owner] && bot.allies[t.owner]! > 0) &&
-        !bordersFaction(this.tiles, t.x, t.y, fid) &&
-        (t.building !== null || t.owner !== 0)
+        (t.hasWall || (!bordersFaction(this.tiles, t.x, t.y, fid) && (t.building !== null || t.owner !== 0)))
     );
     if (interesting.length === 0) return;
     interesting.sort((a, b) => {
-      const sa = (a.building ? 20 : 0) + (a.owner === 0 ? 12 : 0) - Math.hypot(a.x - bot.hqX, a.y - bot.hqY) * 0.25;
-      const sb = (b.building ? 20 : 0) + (b.owner === 0 ? 12 : 0) - Math.hypot(b.x - bot.hqX, b.y - bot.hqY) * 0.25;
+      const sa =
+        (a.hasWall ? 26 : 0) +
+        (a.building ? 20 : 0) +
+        (a.owner === 0 ? 12 : 0) -
+        Math.hypot(a.x - bot.hqX, a.y - bot.hqY) * 0.25;
+      const sb =
+        (b.hasWall ? 26 : 0) +
+        (b.building ? 20 : 0) +
+        (b.owner === 0 ? 12 : 0) -
+        Math.hypot(b.x - bot.hqX, b.y - bot.hqY) * 0.25;
       return sb - sa;
     });
     const target = interesting[Math.min(interesting.length - 1, Math.floor(Math.random() * 4))];
 
-    // Prefer air paratroopers when rich, ship on coastal targets, tank for connected land hubs!
+    // Smash nearby enemy walls directly with free tank columns!
+    if (target.hasWall && target.wallHp > 0) {
+      if (this.dispatchTroops(fid, target.x, target.y, 0.28, 'tank')) {
+        return;
+      }
+    }
+
+    // Prefer air paratroopers when affordable (and not saving for a missile), ship on coastal targets, tank on land!
     const airCost = this.getDeployCost(fid, 'air');
     const shipCost = this.getDeployCost(fid, 'ship');
-    if (bot.gold >= airCost + 45 && (archetype === 'aggressive' || Math.random() < 0.45)) {
+    if (!savingForMissile && bot.gold >= airCost + 10 && (archetype === 'aggressive' || Math.random() < 0.5)) {
       if (this.dispatchTroops(fid, target.x, target.y, 0.28, 'air')) {
         if (!this.demoMode && target.owner === 1) {
           this.pushNotification(`هشدار! چتربازان ${FACTIONS[fid].name} به سمت قلمرو شما اعزام شدند!`, '#feae34');
@@ -3104,7 +3346,7 @@ export class GameEngine {
         return;
       }
     }
-    if (bot.gold >= shipCost + 15 && isCoastalTile(this.tiles, target.x, target.y)) {
+    if ((!savingForMissile || shipCost === 0) && bot.gold >= shipCost + 5 && isCoastalTile(this.tiles, target.x, target.y)) {
       if (this.dispatchTroops(fid, target.x, target.y, 0.3, 'ship')) {
         return;
       }
@@ -3142,21 +3384,68 @@ export class GameEngine {
     }
   }
 
+  private botTryBuildWall(fid: FactionId, archetype: 'expansionist' | 'aggressive' | 'fortress'): boolean {
+    const bot = this.factions[fid];
+    if (bot.gold < WALL_COST) return false;
+    const cap = archetype === 'fortress' ? 10 : 5;
+    let myWalls = 0;
+    let damaged: Tile | null = null;
+    const candidates: Tile[] = [];
+
+    for (const t of this.tiles) {
+      if (t.owner !== fid || t.terrain === 'water') continue;
+      if (t.hasWall) {
+        myWalls++;
+        if (t.wallHp < WALL_MAX_HP && !damaged) damaged = t;
+        continue;
+      }
+      if (t.building !== null) continue;
+      const facesEnemy = NEIGHBORS_4.some(([dx, dy]) => {
+        const nx = t.x + dx;
+        const ny = t.y + dy;
+        if (!inBounds(nx, ny)) return false;
+        const nt = this.tiles[tileIndex(nx, ny)];
+        return nt.terrain !== 'water' && nt.owner !== 0 && nt.owner !== fid && !(bot.allies[nt.owner] && bot.allies[nt.owner]! > 0);
+      });
+      if (facesEnemy) candidates.push(t);
+    }
+
+    if (damaged) {
+      return this.buildWall(fid, damaged.x, damaged.y);
+    }
+    if (myWalls >= cap || candidates.length === 0) return false;
+    const pick = candidates[Math.floor(Math.random() * candidates.length)];
+    return this.buildWall(fid, pick.x, pick.y);
+  }
+
   private botTryBuild(fid: FactionId, archetype: 'expansionist' | 'aggressive' | 'fortress') {
     const bot = this.factions[fid];
-    if (bot.gold < 65) return;
+    if (bot.gold < WALL_COST) return;
 
-    const myTiles = this.tiles.filter((t) => t.owner === fid && t.building === null && t.terrain !== 'water');
+    const myTiles = this.tiles.filter((t) => t.owner === fid && t.building === null && !t.hasWall && t.terrain !== 'water');
     if (myTiles.length === 0) return;
 
+    const needSilo = bot.silos === 0 && this.elapsed > 18 && bot.tilesOwned >= 18;
+    const maxSilos = archetype === 'aggressive' ? 3 : 2;
     let priority: BuildingType[] = ['city', 'factory', 'defense', 'barracks', 'port', 'silo'];
     if (archetype === 'fortress') priority = ['defense', 'factory', 'barracks', 'city', 'silo', 'port'];
     else if (archetype === 'aggressive') priority = ['barracks', 'defense', 'city', 'factory', 'silo', 'port'];
+    if (needSilo) {
+      priority = ['silo', ...priority.filter((p) => p !== 'silo')];
+    }
+
+    // Occasionally reinforce threatened borders with concrete wall blocks
+    if (!needSilo && (archetype === 'fortress' ? Math.random() < 0.45 : Math.random() < 0.22)) {
+      if (this.botTryBuildWall(fid, archetype)) return;
+    }
+
+    // If saving specifically to rebuild a destroyed silo, hold gold until silo is affordable!
+    if (needSilo && bot.gold < BUILDING_CONFIG.silo.cost) return;
 
     for (const bt of priority) {
       if (bt === 'defense' && bot.defenses >= 6) continue;
       if (bt === 'barracks' && bot.barracks >= 3) continue;
-      if (bt === 'silo' && bot.silos >= 2) continue;
+      if (bt === 'silo' && bot.silos >= maxSilos) continue;
       if (bt === 'port' && bot.ports >= 3) continue;
       if (bot.gold < BUILDING_CONFIG[bt].cost) continue;
 
@@ -3165,7 +3454,6 @@ export class GameEngine {
 
       let chosen = candidates[Math.floor(Math.random() * candidates.length)];
       if (bt === 'defense') {
-        // Place defenses specifically on borders facing enemies (especially the player!)
         const threatBorder = candidates.find((t) =>
           NEIGHBORS_4.some(([dx, dy]) => {
             const nx = t.x + dx;
@@ -3183,48 +3471,67 @@ export class GameEngine {
     }
   }
 
-  private botTryMissile(fid: FactionId) {
+  private botTryMissile(fid: FactionId): boolean {
     const bot = this.factions[fid];
-    let targetFid: FactionId | null = null;
-    let bestScore = -1;
+    if (bot.silos <= 0) return false;
+
+    const candidates: Array<{ id: FactionId; score: number }> = [];
     for (const other of PLAYABLE_FACTIONS) {
       if (other === fid || !this.factions[other].alive) continue;
       if (bot.allies[other] && bot.allies[other]! > 0) continue;
-      const sc = this.factions[other].tilesOwned * 2 + this.factions[other].troops * 0.25 + (other === 1 ? 8 : 0);
-      if (sc > bestScore) {
-        bestScore = sc;
-        targetFid = other;
-      }
+      const sc =
+        this.factions[other].tilesOwned * 2 +
+        this.factions[other].troops * 0.25 +
+        (other === 1 ? 6 : 0) +
+        Math.random() * 14;
+      candidates.push({ id: other, score: sc });
     }
-    if (!targetFid) return;
+    if (candidates.length === 0) return false;
+    candidates.sort((a, b) => b.score - a.score);
+    const targetFid = candidates[0].id;
     const t = this.factions[targetFid];
 
-    // Pick smart bomb type across ALL 5 bomb varieties!
-    let bombType: BombType = 'tactical';
     const nukeCost = this.getMissileCost(fid, 'nuclear');
     const napalmCost = this.getMissileCost(fid, 'napalm');
     const empCost = this.getMissileCost(fid, 'emp');
     const clusterCost = this.getMissileCost(fid, 'cluster');
+    const tacticalCost = this.getMissileCost(fid, 'tactical');
 
-    if (bot.gold >= nukeCost + 45 && t.tilesOwned > 90 && Math.random() < 0.55) {
+    if (bot.gold < Math.min(clusterCost, empCost, tacticalCost, napalmCost, nukeCost)) {
+      return false;
+    }
+
+    const enemyWall = this.tiles.find((tile) => tile.owner === targetFid && tile.hasWall && tile.wallHp > 0);
+
+    // Pick smart bomb type across ALL 5 varieties without stingy gold buffers!
+    let bombType: BombType = 'tactical';
+    if (bot.gold >= nukeCost && t.tilesOwned > 70 && Math.random() < 0.55) {
       bombType = 'nuclear';
-    } else if (t.defenses >= 1 && bot.gold >= empCost + 20 && Math.random() < 0.5) {
+    } else if (t.defenses >= 1 && bot.gold >= empCost && Math.random() < 0.42) {
       bombType = 'emp';
-    } else if (bot.gold >= napalmCost + 25 && Math.random() < 0.45) {
-      bombType = 'napalm';
-    } else if (bot.gold >= clusterCost + 15 && Math.random() < 0.5) {
+    } else if (enemyWall && bot.gold >= clusterCost && Math.random() < 0.5) {
       bombType = 'cluster';
+    } else if (bot.gold >= napalmCost && Math.random() < 0.42) {
+      bombType = 'napalm';
+    } else if (bot.gold >= tacticalCost && Math.random() < 0.55) {
+      bombType = 'tactical';
+    } else if (bot.gold >= clusterCost) {
+      bombType = 'cluster';
+    } else if (bot.gold >= empCost) {
+      bombType = 'emp';
     }
 
     const chosenCost = this.getMissileCost(fid, bombType);
+    if (bot.gold < chosenCost) return false;
+
     let salvo = 1;
-    if (bombType !== 'nuclear' && this.difficulty === 'hard' && bot.gold >= chosenCost * 3 + 30) {
+    if (bombType !== 'nuclear' && this.difficulty === 'hard' && bot.gold >= chosenCost * 3) {
       salvo = 3;
-    } else if (bombType !== 'nuclear' && bot.gold >= chosenCost * 2 + 40 && Math.random() < 0.4) {
+    } else if (bombType !== 'nuclear' && bot.gold >= chosenCost * 2 && Math.random() < 0.45) {
       salvo = 2;
     }
 
-    // Target defenses with EMP, borders with cluster/napalm, or HQ/core with tactical/nuclear!
+    // Target defenses with EMP, border walls/frontlines with cluster/napalm/tactical, or HQ/core with nuclear!
     let tx = t.hqX;
     let ty = t.hqY;
     if (bombType === 'emp') {
@@ -3233,6 +3540,9 @@ export class GameEngine {
         tx = defTile.x;
         ty = defTile.y;
       }
+    } else if (enemyWall && (bombType === 'cluster' || bombType === 'tactical')) {
+      tx = enemyWall.x;
+      ty = enemyWall.y;
     } else if (bombType === 'cluster' || bombType === 'napalm') {
       const frontTile = this.tiles.find(
         (tile) => tile.owner === targetFid && tile.terrain !== 'water' && bordersFaction(this.tiles, tile.x, tile.y, fid)
@@ -3243,7 +3553,7 @@ export class GameEngine {
       }
     }
 
-    this.launchMissile(fid, tx, ty, salvo, bombType);
+    return this.launchMissile(fid, tx, ty, salvo, bombType);
   }
 
   private botTryAttack(fid: FactionId, archetype: 'expansionist' | 'aggressive' | 'fortress') {
@@ -3332,7 +3642,7 @@ export class GameEngine {
 
     for (let i = 0; i < total; i++) {
       const t = this.tiles[i];
-      const h = `${t.owner}|${t.building ?? ''}|${Math.round(t.garrisonTroops)}|${t.fireTimer > 0.1 ? 1 : 0}|${t.empTimer > 0.1 ? 1 : 0}|${t.craterTimer > 0.1 ? 1 : 0}`;
+      const h = `${t.owner}|${t.building ?? ''}|${Math.round(t.garrisonTroops)}|${t.fireTimer > 0.1 ? 1 : 0}|${t.empTimer > 0.1 ? 1 : 0}|${t.craterTimer > 0.1 ? 1 : 0}|${Math.round(t.wallHp)}`;
       if (!hashMatches || this.prevTileHash[i] !== h) {
         this.prevTileHash[i] = h;
         changedTiles.push({
@@ -3343,6 +3653,7 @@ export class GameEngine {
           fire: Math.round(t.fireTimer),
           emp: Math.round(t.empTimer),
           crater: Math.round(t.craterTimer),
+          wall: Math.round(t.wallHp),
         });
       }
     }
@@ -3418,6 +3729,10 @@ export class GameEngine {
       t.fireTimer = d.fire;
       t.empTimer = d.emp;
       t.craterTimer = d.crater;
+      if (d.wall !== undefined) {
+        t.wallHp = d.wall;
+        t.hasWall = d.wall > 0;
+      }
       t.defenseBonus = computeTileDefenseBonus(t);
     }
     this.supplyCrates = sync.supplyCrates.map((c) => ({ ...c }));

@@ -325,6 +325,24 @@ function validateAndApplyAction(room: RoomState, player: ServerPlayer, action: u
       }
       break;
     }
+    case 'wall': {
+      const tx = Number((act as { tx?: unknown }).tx);
+      const ty = Number((act as { ty?: unknown }).ty);
+      if (Number.isInteger(tx) && Number.isInteger(ty) && inBounds(tx, ty)) {
+        accepted = engine.buildWall(fid, tx, ty);
+        if (accepted) broadcastAction = { type: 'wall', tx, ty };
+      }
+      break;
+    }
+    case 'removeWall': {
+      const tx = Number((act as { tx?: unknown }).tx);
+      const ty = Number((act as { ty?: unknown }).ty);
+      if (Number.isInteger(tx) && Number.isInteger(ty) && inBounds(tx, ty)) {
+        accepted = engine.removeWall(fid, tx, ty);
+        if (accepted) broadcastAction = { type: 'removeWall', tx, ty };
+      }
+      break;
+    }
     case 'missile': {
       const tx = Number((act as { tx?: unknown }).tx);
       const ty = Number((act as { ty?: unknown }).ty);
