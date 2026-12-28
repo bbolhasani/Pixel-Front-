@@ -1,5 +1,5 @@
 import React from 'react';
-import { BombType, MapId } from '../game/types';
+import { AircraftType, BombType, DefenseType, MapId } from '../game/types';
 
 interface IconProps {
   className?: string;
@@ -454,3 +454,106 @@ export const PxWall: React.FC<IconProps> = ({ className = 'w-5 h-5', color = '#9
     <rect x="11" y="11" width="1" height="3" fill="#334155" />
   </svg>
 );
+
+export const PxDefenseIcon: React.FC<{ className?: string; type: DefenseType }> = ({
+  className = 'w-4 h-4',
+  type,
+}) => {
+  if (type === 'sam') {
+    return (
+      <svg {...baseSvg(className)}>
+        <rect x="2" y="10" width="12" height="5" fill="#26161d" />
+        <rect x="3" y="11" width="10" height="3" fill="#475569" />
+        <rect x="4" y="2" width="4" height="9" fill="#26161d" />
+        <rect x="9" y="3" width="4" height="8" fill="#26161d" />
+        <rect x="5" y="3" width="2" height="7" fill="#38bdf8" />
+        <rect x="5" y="2" width="2" height="2" fill="#e0f2fe" />
+        <rect x="10" y="4" width="2" height="6" fill="#38bdf8" />
+        <rect x="10" y="3" width="2" height="2" fill="#e0f2fe" />
+      </svg>
+    );
+  }
+  if (type === 'artillery') {
+    return (
+      <svg {...baseSvg(className)}>
+        <rect x="2" y="9" width="10" height="5" fill="#26161d" />
+        <rect x="3" y="10" width="8" height="3" fill="#f97316" />
+        <rect x="6" y="4" width="9" height="4" fill="#26161d" />
+        <rect x="7" y="5" width="7" height="2" fill="#cbd5e1" />
+        <rect x="13" y="4" width="2" height="3" fill="#fde047" />
+        <rect x="4" y="7" width="5" height="3" fill="#9a3412" />
+      </svg>
+    );
+  }
+  if (type === 'radar') {
+    return (
+      <svg {...baseSvg(className)}>
+        <rect x="6" y="10" width="4" height="5" fill="#26161d" />
+        <rect x="7" y="11" width="2" height="3" fill="#94a3b8" />
+        <rect x="2" y="3" width="12" height="8" fill="#26161d" />
+        <rect x="3" y="4" width="10" height="6" fill="#172814" />
+        <rect x="4" y="5" width="8" height="4" fill="#63c74d" opacity="0.5" />
+        <rect x="7" y="5" width="2" height="4" fill="#86efac" />
+        <rect x="9" y="5" width="2" height="2" fill="#fef08a" />
+        <rect x="7" y="1" width="2" height="3" fill="#63c74d" />
+      </svg>
+    );
+  }
+  return (
+    <svg {...baseSvg(className)}>
+      <rect x="2" y="9" width="12" height="6" fill="#26161d" />
+      <rect x="3" y="10" width="10" height="4" fill="#64748b" />
+      <rect x="4" y="3" width="3" height="7" fill="#26161d" />
+      <rect x="9" y="3" width="3" height="7" fill="#26161d" />
+      <rect x="5" y="4" width="1" height="5" fill="#feae34" />
+      <rect x="10" y="4" width="1" height="5" fill="#feae34" />
+      <rect x="4" y="7" width="8" height="3" fill="#feae34" />
+    </svg>
+  );
+};
+
+export const PxAircraftIcon: React.FC<{ className?: string; type: AircraftType }> = ({
+  className = 'w-4 h-4',
+  type,
+}) => {
+  if (type === 'fighter') {
+    return (
+      <svg {...baseSvg(className)}>
+        <rect x="7" y="1" width="2" height="14" fill="#26161d" />
+        <rect x="6" y="2" width="4" height="12" fill="#38bdf8" />
+        <rect x="2" y="7" width="12" height="4" fill="#26161d" />
+        <rect x="3" y="8" width="10" height="2" fill="#7dd3fc" />
+        <rect x="5" y="11" width="6" height="2" fill="#38bdf8" />
+        <rect x="7" y="2" width="2" height="3" fill="#ffffff" />
+      </svg>
+    );
+  }
+  if (type === 'gunship') {
+    return (
+      <svg {...baseSvg(className)}>
+        <rect x="1" y="2" width="14" height="2" fill="#cbd5e1" />
+        <rect x="7" y="3" width="2" height="3" fill="#26161d" />
+        <rect x="3" y="6" width="10" height="6" fill="#26161d" />
+        <rect x="4" y="7" width="8" height="4" fill="#f97316" />
+        <rect x="8" y="7" width="3" height="2" fill="#38bdf8" />
+        <rect x="1" y="8" width="3" height="2" fill="#f97316" />
+        <rect x="4" y="12" width="8" height="2" fill="#475569" />
+      </svg>
+    );
+  }
+  if (type === 'stealth') {
+    return (
+      <svg {...baseSvg(className)}>
+        <rect x="7" y="2" width="2" height="3" fill="#26161d" />
+        <rect x="5" y="4" width="6" height="4" fill="#26161d" />
+        <rect x="2" y="7" width="12" height="4" fill="#26161d" />
+        <rect x="7" y="3" width="2" height="7" fill="#a78bfa" />
+        <rect x="5" y="6" width="6" height="4" fill="#4c1d95" />
+        <rect x="3" y="8" width="10" height="2" fill="#6d28d9" />
+        <rect x="7" y="5" width="2" height="2" fill="#ddd6fe" />
+      </svg>
+    );
+  }
+  return <PxPlane className={className} color="#feae34" />;
+};
+

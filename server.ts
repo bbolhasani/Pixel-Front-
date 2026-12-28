@@ -9,12 +9,16 @@ import { WebSocket, WebSocketServer } from 'ws';
 import { GameEngine } from './src/game/engine';
 import { inBounds } from './src/game/mapGen';
 import {
+  AIRCRAFT_TYPES,
+  AircraftType,
   BOMBS,
   BombType,
   BUILDING_CONFIG,
   BuildingType,
   ChatMessage,
   ClientAction,
+  DEFENSES,
+  DefenseType,
   DEPLOY_MODES,
   DeployMode,
   Difficulty,
@@ -46,6 +50,8 @@ const VALID_BUILDINGS = new Set<BuildingType>(
 const VALID_BOMBS = new Set<BombType>(Object.keys(BOMBS) as BombType[]);
 const VALID_TECHS = new Set<TechId>(Object.keys(TECHS) as TechId[]);
 const VALID_DEPLOY_MODES = new Set<DeployMode>(Object.keys(DEPLOY_MODES) as DeployMode[]);
+const VALID_DEFENSES = new Set<DefenseType>(Object.keys(DEFENSES) as DefenseType[]);
+const VALID_AIRCRAFT = new Set<AircraftType>(Object.keys(AIRCRAFT_TYPES) as AircraftType[]);
 
 interface ServerPlayer {
   id: string;
@@ -276,6 +282,11 @@ function validateAndApplyAction(room: RoomState, player: ServerPlayer, action: u
       const ty = Number((act as { ty?: unknown }).ty);
       const ratio = Number((act as { ratio?: unknown }).ratio);
       const mode = (act as { mode?: unknown }).mode as DeployMode;
+      const rawAc = (act as { aircraftType?: unknown }).aircraftType;
+      const aircraftType =
+        mode === 'air' && typeof rawAc === 'string' && VALID_AIRCRAFT.has(rawAc as AircraftType)
+          ? (rawAc as AircraftType)
+          : undefined;
       if (
         Number.isInteger(tx) &&
         Number.isInteger(ty) &&
@@ -284,8 +295,8 @@ function validateAndApplyAction(room: RoomState, player: ServerPlayer, action: u
         VALID_DEPLOY_MODES.has(mode)
       ) {
         const safeRatio = Math.max(0.1, Math.min(0.95, ratio));
-        accepted = engine.dispatchTroops(fid, tx, ty, safeRatio, mode);
-        if (accepted) broadcastAction = { type: 'deploy', tx, ty, ratio: safeRatio, mode };
+        accepted = engine.dispatchTroops(fid, tx, ty, safeRatio, mode, aircraftType);
+        if (accepted) broadcastAction = { type: 'deploy', tx, ty, ratio: safeRatio, mode, aircraftType };
       }
       break;
     }
@@ -319,9 +330,14 @@ function validateAndApplyAction(room: RoomState, player: ServerPlayer, action: u
       const tx = Number((act as { tx?: unknown }).tx);
       const ty = Number((act as { ty?: unknown }).ty);
       const building = (act as { building?: unknown }).building as BuildingType;
+      const rawDef = (act as { defenseType?: unknown }).defenseType;
+      const defenseType =
+        building === 'defense' && typeof rawDef === 'string' && VALID_DEFENSES.has(rawDef as DefenseType)
+          ? (rawDef as DefenseType)
+          : undefined;
       if (Number.isInteger(tx) && Number.isInteger(ty) && inBounds(tx, ty) && VALID_BUILDINGS.has(building)) {
-        accepted = engine.buildStructure(fid, tx, ty, building);
-        if (accepted) broadcastAction = { type: 'build', tx, ty, building };
+        accepted = engine.buildStructure(fid, tx, ty, building, defenseType);
+        if (accepted) broadcastAction = { type: 'build', tx, ty, building, defenseType };
       }
       break;
     }

@@ -2,6 +2,8 @@ import { inBounds, tileIndex } from './mapGen';
 import {
   BUILDING_CONFIG,
   BuildingType,
+  DEFENSES,
+  DefenseType,
   Difficulty,
   DIFFICULTY_OPTIONS,
   FactionId,
@@ -335,12 +337,33 @@ export function computeDefenseAuraBonus(tiles: Tile[], x: number, y: number, own
       const ny = y + dy;
       if (!inBounds(nx, ny)) continue;
       const nt = tiles[tileIndex(nx, ny)];
-      if (nt.owner === owner && nt.building === 'defense' && nt.empTimer <= 0) {
+      if (nt.owner === owner && nt.building === 'defense' && nt.empTimer <= 0 && nt.defenseType !== 'radar') {
         return 0.45;
       }
     }
   }
   return 0;
+}
+
+/**
+ * Returns true if an active (non-EMP'd) friendly radar station covers (x, y).
+ */
+export function hasActiveRadarNear(tiles: Tile[], x: number, y: number, owner: FactionId): boolean {
+  if (owner === 0) return false;
+  const rad = DEFENSES.radar.radarRadius;
+  const minX = Math.max(0, Math.floor(x - rad));
+  const maxX = Math.min(MAP_WIDTH - 1, Math.ceil(x + rad));
+  const minY = Math.max(0, Math.floor(y - rad));
+  const maxY = Math.min(MAP_HEIGHT - 1, Math.ceil(y + rad));
+  for (let ny = minY; ny <= maxY; ny++) {
+    for (let nx = minX; nx <= maxX; nx++) {
+      const nt = tiles[tileIndex(nx, ny)];
+      if (nt.owner === owner && nt.building === 'defense' && nt.defenseType === 'radar' && nt.empTimer <= 0) {
+        if (Math.hypot(nx - x, ny - y) <= rad) return true;
+      }
+    }
+  }
+  return false;
 }
 
 export function computeBarracksAttackBonus(barracksCount: number): number {
@@ -527,7 +550,8 @@ export function canBuildOnTile(
   faction: FactionState,
   x: number,
   y: number,
-  building: BuildingType
+  building: BuildingType,
+  defenseType: DefenseType = 'flak'
 ): { ok: boolean; reason?: string } {
   if (!inBounds(x, y)) return { ok: false, reason: 'خارج از نقشه' };
   const tile = tiles[tileIndex(x, y)];
@@ -543,7 +567,8 @@ export function canBuildOnTile(
   if (meta.requiresCoast && !isCoastalTile(tiles, x, y)) {
     return { ok: false, reason: 'اسکله باید کنار آب باشد' };
   }
-  if (faction.gold < meta.cost) {
+  const cost = building === 'defense' ? DEFENSES[defenseType].cost : meta.cost;
+  if (faction.gold < cost) {
     return { ok: false, reason: 'طلای کافی ندارید' };
   }
   return { ok: true };

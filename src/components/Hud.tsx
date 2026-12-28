@@ -1,11 +1,17 @@
 import React, { useState } from 'react';
 import { LogOut, Send } from 'lucide-react';
 import {
+  AIRCRAFT_LIST,
+  AIRCRAFT_TYPES,
+  AircraftType,
   BOMB_LIST,
   BOMBS,
   BombType,
   BUILDING_CONFIG,
   ChatMessage,
+  DEFENSE_LIST,
+  DEFENSES,
+  DefenseType,
   DEPLOY_LIST,
   DEPLOY_MODES,
   DeployMode,
@@ -21,6 +27,7 @@ import {
   WEATHERS,
 } from '../game/types';
 import {
+  PxAircraftIcon,
   PxAnchor,
   PxBolt,
   PxBomb,
@@ -28,6 +35,7 @@ import {
   PxChip,
   PxClock,
   PxCoin,
+  PxDefenseIcon,
   PxFlag,
   PxHandshake,
   PxMax,
@@ -70,6 +78,8 @@ interface HudProps {
   onSetSalvo: (count: 1 | 3 | 5) => void;
   onSetBombType: (bombType: BombType) => void;
   onSetDeployMode: (mode: DeployMode) => void;
+  onSetDefenseType: (defenseType: DefenseType) => void;
+  onSetAircraftType: (aircraftType: AircraftType) => void;
   onCycleSpeed: () => void;
   onUnlockTech: (id: TechId) => void;
   onSetTool: (tool: ToolMode) => void;
@@ -112,6 +122,8 @@ export const Hud: React.FC<HudProps> = ({
   onSetSalvo,
   onSetBombType,
   onSetDeployMode,
+  onSetDefenseType,
+  onSetAircraftType,
   onCycleSpeed,
   onUnlockTech,
   onSetTool,
@@ -153,6 +165,8 @@ export const Hud: React.FC<HudProps> = ({
     activeCrateCount,
     selectedBombType,
     selectedDeployMode,
+    selectedDefenseType,
+    selectedAircraftType,
     weather,
     activeEvent,
     isMultiplayer,
@@ -1105,26 +1119,25 @@ export const Hud: React.FC<HudProps> = ({
               </span>
             </div>
           </div>
-        ) : activeTool === 'deploy' ? (
+        ) : activeTool === 'defense' ? (
           <div
             className="tactical-panel pointer-events-auto px-2.5 py-1.5 flex flex-wrap items-center justify-center gap-2 text-xs max-w-[96vw]"
-            data-testid="deploy-bar"
+            data-testid="defense-bar"
           >
-            {DEPLOY_LIST.map((d) => {
-              const cost = d.id === 'ship' && player.ports > 0 ? 0 : d.cost;
-              const selected = selectedDeployMode === d.id;
-              const affordable = player.gold >= cost && player.troops >= 16;
+            {DEFENSE_LIST.map((df) => {
+              const selected = selectedDefenseType === df.id;
+              const affordable = player.gold >= df.cost;
               return (
                 <button
-                  key={d.id}
+                  key={df.id}
                   type="button"
                   tabIndex={-1}
-                  data-testid={`deploy-${d.id}`}
+                  data-testid={`defense-${df.id}`}
                   onClick={(e) => {
                     e.currentTarget.blur();
-                    onSetDeployMode(d.id);
+                    onSetDefenseType(df.id);
                   }}
-                  title={`${d.name} — ${d.shortDesc}`}
+                  title={`${df.name} — ${df.shortDesc}`}
                   className={`tactical-btn px-2.5 py-1 flex items-center gap-2 leading-tight cursor-pointer ${
                     selected
                       ? 'bg-[#214566] text-white px-active-ring'
@@ -1132,36 +1145,144 @@ export const Hud: React.FC<HudProps> = ({
                       ? 'bg-[#152536] text-slate-200 hover:bg-[#1e354d]'
                       : 'bg-[#131d27] text-slate-400 opacity-70'
                   }`}
-                  style={{ borderColor: selected ? d.accentHex : '#1a1116' }}
+                  style={{ borderColor: selected ? df.accentHex : '#1a1116' }}
                 >
-                  {d.id === 'air' ? (
-                    <PxPlane className="w-4 h-4" color={d.accentHex} />
-                  ) : d.id === 'ship' ? (
-                    <PxAnchor className="w-4 h-4" color={d.accentHex} />
-                  ) : (
-                    <PxTank className="w-4 h-4" color={d.accentHex} />
-                  )}
+                  <PxDefenseIcon className="w-4 h-4" type={df.id} />
                   <div className="flex flex-col items-start">
                     <span
                       className="text-[11px] font-bold"
-                      style={{ color: selected ? d.accentHex : undefined }}
+                      style={{ color: selected ? df.accentHex : undefined }}
                     >
-                      {d.name}
+                      {df.name}
                     </span>
                     <span
                       className={`font-num text-[9px] font-bold ${
                         affordable ? 'text-[#feae34]' : 'text-rose-300'
                       }`}
                     >
-                      {cost === 0 ? 'رایگان' : `${cost}`}
+                      {df.cost}
                     </span>
                   </div>
                 </button>
               );
             })}
             <span className="text-[10px] text-slate-200 hidden md:inline mr-1">
-              {DEPLOY_MODES[selectedDeployMode].shortDesc}
+              {DEFENSES[selectedDefenseType].shortDesc}
             </span>
+          </div>
+        ) : activeTool === 'deploy' ? (
+          <div className="flex flex-col items-center gap-1.5 max-w-[96vw]" data-testid="deploy-bar">
+            {selectedDeployMode === 'air' && (
+              <div
+                className="tactical-panel pointer-events-auto px-2 py-1 flex flex-wrap items-center justify-center gap-1.5 text-xs"
+                data-testid="aircraft-bar"
+              >
+                {AIRCRAFT_LIST.map((ac) => {
+                  const selected = selectedAircraftType === ac.id;
+                  const affordable = player.gold >= ac.cost && (!ac.usesTroops || player.troops >= 16);
+                  return (
+                    <button
+                      key={ac.id}
+                      type="button"
+                      tabIndex={-1}
+                      data-testid={`aircraft-${ac.id}`}
+                      onClick={(e) => {
+                        e.currentTarget.blur();
+                        onSetAircraftType(ac.id);
+                      }}
+                      title={`${ac.name} — ${ac.shortDesc}`}
+                      className={`tactical-btn px-2 py-1 flex items-center gap-1.5 leading-tight cursor-pointer ${
+                        selected
+                          ? 'bg-[#214566] text-white px-active-ring'
+                          : affordable
+                          ? 'bg-[#152536] text-slate-200 hover:bg-[#1e354d]'
+                          : 'bg-[#131d27] text-slate-400 opacity-70'
+                      }`}
+                      style={{ borderColor: selected ? ac.accentHex : '#1a1116' }}
+                    >
+                      <PxAircraftIcon className="w-4 h-4" type={ac.id} />
+                      <div className="flex flex-col items-start">
+                        <span
+                          className="text-[10px] font-bold whitespace-nowrap"
+                          style={{ color: selected ? ac.accentHex : undefined }}
+                        >
+                          {ac.name}
+                        </span>
+                        <span
+                          className={`font-num text-[9px] font-bold ${
+                            affordable ? 'text-[#feae34]' : 'text-rose-300'
+                          }`}
+                        >
+                          {ac.cost}{!ac.usesTroops ? ' · آزاد' : ''}
+                        </span>
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+            <div className="tactical-panel pointer-events-auto px-2.5 py-1.5 flex flex-wrap items-center justify-center gap-2 text-xs">
+              {DEPLOY_LIST.map((d) => {
+                const cost =
+                  d.id === 'ship' && player.ports > 0
+                    ? 0
+                    : d.id === 'air'
+                    ? AIRCRAFT_TYPES[selectedAircraftType].cost
+                    : d.cost;
+                const needsTroops = d.id !== 'air' || AIRCRAFT_TYPES[selectedAircraftType].usesTroops;
+                const selected = selectedDeployMode === d.id;
+                const affordable = player.gold >= cost && (!needsTroops || player.troops >= 16);
+                return (
+                  <button
+                    key={d.id}
+                    type="button"
+                    tabIndex={-1}
+                    data-testid={`deploy-${d.id}`}
+                    onClick={(e) => {
+                      e.currentTarget.blur();
+                      onSetDeployMode(d.id);
+                    }}
+                    title={`${d.name} — ${d.shortDesc}`}
+                    className={`tactical-btn px-2.5 py-1 flex items-center gap-2 leading-tight cursor-pointer ${
+                      selected
+                        ? 'bg-[#214566] text-white px-active-ring'
+                        : affordable
+                        ? 'bg-[#152536] text-slate-200 hover:bg-[#1e354d]'
+                        : 'bg-[#131d27] text-slate-400 opacity-70'
+                    }`}
+                    style={{ borderColor: selected ? d.accentHex : '#1a1116' }}
+                  >
+                    {d.id === 'air' ? (
+                      <PxPlane className="w-4 h-4" color={d.accentHex} />
+                    ) : d.id === 'ship' ? (
+                      <PxAnchor className="w-4 h-4" color={d.accentHex} />
+                    ) : (
+                      <PxTank className="w-4 h-4" color={d.accentHex} />
+                    )}
+                    <div className="flex flex-col items-start">
+                      <span
+                        className="text-[11px] font-bold"
+                        style={{ color: selected ? d.accentHex : undefined }}
+                      >
+                        {d.name}
+                      </span>
+                      <span
+                        className={`font-num text-[9px] font-bold ${
+                          affordable ? 'text-[#feae34]' : 'text-rose-300'
+                        }`}
+                      >
+                        {cost === 0 ? 'رایگان' : `${cost}`}
+                      </span>
+                    </div>
+                  </button>
+                );
+              })}
+              <span className="text-[10px] text-slate-200 hidden md:inline mr-1">
+                {selectedDeployMode === 'air'
+                  ? AIRCRAFT_TYPES[selectedAircraftType].shortDesc
+                  : DEPLOY_MODES[selectedDeployMode].shortDesc}
+              </span>
+            </div>
           </div>
         ) : (
           activeToolInfo && (

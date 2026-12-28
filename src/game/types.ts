@@ -151,6 +151,152 @@ export type ToolMode = 'attack' | 'deploy' | 'garrison' | 'wall' | 'city' | 'fac
 
 export type DeployMode = 'tank' | 'ship' | 'air';
 
+export type DefenseType = 'flak' | 'sam' | 'artillery' | 'radar';
+
+export interface DefenseDef {
+  id: DefenseType;
+  name: string;
+  shortDesc: string;
+  cost: number;
+  accentHex: string;
+  aaRadius: number;        // 0 = no AA interception
+  aaChance: number;        // base interception chance per tick
+  artilleryRadius: number; // 0 = no ground shelling
+  artilleryDamage: number; // base ground damage per tick
+  radarRadius: number;     // >0 boosts nearby friendly defenses & exposes stealth
+  wallDamage: number;      // siege damage to nearby enemy walls per shell
+}
+
+export const DEFENSES: Record<DefenseType, DefenseDef> = {
+  flak: {
+    id: 'flak',
+    name: 'ضدهوایی',
+    shortDesc: 'متعادل · رهگیری هوایی + توپخانه نزدیک',
+    cost: 65,
+    accentHex: '#feae34',
+    aaRadius: 7.5,
+    aaChance: 0.22,
+    artilleryRadius: 5.2,
+    artilleryDamage: 12,
+    radarRadius: 0,
+    wallDamage: 0,
+  },
+  sam: {
+    id: 'sam',
+    name: 'موشک‌انداز سام',
+    shortDesc: 'برد بلند هوایی · شکار جنگنده و بمب',
+    cost: 110,
+    accentHex: '#38bdf8',
+    aaRadius: 11.5,
+    aaChance: 0.42,
+    artilleryRadius: 0,
+    artilleryDamage: 0,
+    radarRadius: 0,
+    wallDamage: 0,
+  },
+  artillery: {
+    id: 'artillery',
+    name: 'هویتزر سنگین',
+    shortDesc: 'برد بلند زمینی · کوبیدن موج، تانک و دیوار',
+    cost: 95,
+    accentHex: '#f97316',
+    aaRadius: 0,
+    aaChance: 0,
+    artilleryRadius: 8.0,
+    artilleryDamage: 24,
+    radarRadius: 0,
+    wallDamage: 12,
+  },
+  radar: {
+    id: 'radar',
+    name: 'ایستگاه رادار',
+    shortDesc: 'تقویت همه پدافندهای اطراف + کشف پنهان‌کار',
+    cost: 80,
+    accentHex: '#63c74d',
+    aaRadius: 0,
+    aaChance: 0,
+    artilleryRadius: 0,
+    artilleryDamage: 0,
+    radarRadius: 10.0,
+    wallDamage: 0,
+  },
+};
+
+export const DEFENSE_LIST: DefenseDef[] = [
+  DEFENSES.flak,
+  DEFENSES.sam,
+  DEFENSES.artillery,
+  DEFENSES.radar,
+];
+
+export type AircraftType = 'transport' | 'fighter' | 'gunship' | 'stealth';
+
+export interface AircraftDef {
+  id: AircraftType;
+  name: string;
+  shortDesc: string;
+  cost: number;
+  speed: number;
+  accentHex: string;
+  usesTroops: boolean;
+  loiterSec: number; // >0 circles target area performing air missions
+  evasion: number;   // 0..1 chance to evade AA hit (reduced by radar)
+}
+
+export const AIRCRAFT_TYPES: Record<AircraftType, AircraftDef> = {
+  transport: {
+    id: 'transport',
+    name: 'ترابری',
+    shortDesc: 'فرود چترباز در هر نقطه از خشکی',
+    cost: 45,
+    speed: 14.5,
+    accentHex: '#feae34',
+    usesTroops: true,
+    loiterSec: 0,
+    evasion: 0,
+  },
+  fighter: {
+    id: 'fighter',
+    name: 'جنگنده',
+    shortDesc: 'رهگیری بمب‌افکن و هواپیماهای دشمن (بدون نیرو)',
+    cost: 55,
+    speed: 24.0,
+    accentHex: '#38bdf8',
+    usesTroops: false,
+    loiterSec: 11,
+    evasion: 0.45,
+  },
+  gunship: {
+    id: 'gunship',
+    name: 'بالگرد تهاجمی',
+    shortDesc: 'پشتیبانی هوایی · نابودی موج و دیوار دشمن (بدون نیرو)',
+    cost: 70,
+    speed: 10.5,
+    accentHex: '#f97316',
+    usesTroops: false,
+    loiterSec: 12,
+    evasion: 0.1,
+  },
+  stealth: {
+    id: 'stealth',
+    name: 'پنهان‌کار',
+    shortDesc: 'عبور از رادار و پدافند · چترباز + بمب دقیق',
+    cost: 85,
+    speed: 19.5,
+    accentHex: '#a78bfa',
+    usesTroops: true,
+    loiterSec: 0,
+    evasion: 0.8,
+  },
+};
+
+export const AIRCRAFT_LIST: AircraftDef[] = [
+  AIRCRAFT_TYPES.transport,
+  AIRCRAFT_TYPES.fighter,
+  AIRCRAFT_TYPES.gunship,
+  AIRCRAFT_TYPES.stealth,
+];
+
 export interface DeployModeDef {
   id: DeployMode;
   name: string;
@@ -180,7 +326,7 @@ export const DEPLOY_MODES: Record<DeployMode, DeployModeDef> = {
   air: {
     id: 'air',
     name: 'هواپیما',
-    shortDesc: 'چترباز به هر نقطه نقشه',
+    shortDesc: 'انتخاب بین ترابری، جنگنده، بالگرد و پنهان‌کار',
     cost: 45,
     accentHex: '#feae34',
     speed: 14.5,
@@ -318,10 +464,10 @@ export interface RoomLobbyState {
 
 export type ClientAction =
   | { type: 'attack'; tx: number; ty: number; ratio: number }
-  | { type: 'deploy'; tx: number; ty: number; ratio: number; mode: DeployMode }
+  | { type: 'deploy'; tx: number; ty: number; ratio: number; mode: DeployMode; aircraftType?: AircraftType }
   | { type: 'garrison'; tx: number; ty: number; ratio: number }
   | { type: 'recallGarrison'; tx: number; ty: number }
-  | { type: 'build'; tx: number; ty: number; building: BuildingType }
+  | { type: 'build'; tx: number; ty: number; building: BuildingType; defenseType?: DefenseType }
   | { type: 'wall'; tx: number; ty: number }
   | { type: 'removeWall'; tx: number; ty: number }
   | { type: 'missile'; tx: number; ty: number; count: number; bombType: BombType }
@@ -335,6 +481,7 @@ export interface CompactTileDelta {
   idx: number;
   owner: FactionId;
   building: BuildingType | null;
+  defenseType?: DefenseType;
   garrison: number;
   fire: number;
   emp: number;
@@ -653,6 +800,7 @@ export interface Tile {
   empTimer: number;    // >0 disabled AA defense & lowered defense bonus
   captureFlash: number; // >0 shows crisp highlight on capture
   defenseBonus: number; // computed from terrain/building
+  defenseType?: DefenseType; // only meaningful when building === 'defense' (defaults to 'flak')
   garrisonTroops: number; // stationed border army ready to auto-counterattack!
   hasWall: boolean;       // player/bot-built fortified border wall block
   wallHp: number;         // 0..WALL_MAX_HP; blocks enemy passage until breached
@@ -727,6 +875,9 @@ export interface MapUnit {
   path?: Array<{ x: number; y: number }>;
   pathIndex?: number;
   deployMode?: DeployMode;
+  aircraftType?: AircraftType;
+  loiterTimer?: number;
+  orbitAngle?: number;
   isParatrooper?: boolean;
   dropAltitude?: number;
   reinforceGarrison?: boolean;
@@ -871,6 +1022,8 @@ export interface GameSnapshot {
   missileSalvo: 1 | 3 | 5;
   selectedBombType: BombType;
   selectedDeployMode: DeployMode;
+  selectedDefenseType: DefenseType;
+  selectedAircraftType: AircraftType;
   garrisonCount: number;
   garrisonTroops: number;
   speedMultiplier: 1 | 2 | 3;

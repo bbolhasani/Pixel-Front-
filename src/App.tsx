@@ -10,10 +10,12 @@ import { MultiplayerClient, NetworkInfo } from './game/multiplayer';
 import { GameRenderer } from './game/renderer';
 import { loadSpriteAtlas } from './game/sprites';
 import {
+  AircraftType,
   BombType,
   BuildingType,
   ChatMessage,
   ClientAction,
+  DefenseType,
   DeployMode,
   Difficulty,
   FactionId,
@@ -83,7 +85,7 @@ export default function App() {
           if (fromSlot === engine.localFactionId) sound.playAttack();
           break;
         case 'deploy':
-          engine.dispatchTroops(fromSlot, action.tx, action.ty, action.ratio, action.mode);
+          engine.dispatchTroops(fromSlot, action.tx, action.ty, action.ratio, action.mode, action.aircraftType);
           if (fromSlot === engine.localFactionId) sound.playDeploy(action.mode);
           break;
         case 'garrison':
@@ -102,7 +104,7 @@ export default function App() {
           break;
         }
         case 'build':
-          engine.buildStructure(fromSlot, action.tx, action.ty, action.building);
+          engine.buildStructure(fromSlot, action.tx, action.ty, action.building, action.defenseType);
           break;
         case 'wall':
           engine.buildWall(fromSlot, action.tx, action.ty);
@@ -445,6 +447,7 @@ export default function App() {
             ty: tile.y,
             ratio: engine.attackRatio,
             mode: engine.selectedDeployMode,
+            aircraftType: engine.selectedDeployMode === 'air' ? engine.selectedAircraftType : undefined,
           });
         } else if (engine.activeTool === 'garrison') {
           mp.sendAction({ type: 'garrison', tx: tile.x, ty: tile.y, ratio: engine.attackRatio });
@@ -469,6 +472,7 @@ export default function App() {
             tx: tile.x,
             ty: tile.y,
             building: engine.activeTool as BuildingType,
+            defenseType: engine.activeTool === 'defense' ? engine.selectedDefenseType : undefined,
           });
         }
         return;
@@ -671,6 +675,16 @@ export default function App() {
     if (engineRef.current) setSnapshot(engineRef.current.getSnapshot());
   };
 
+  const handleSetDefenseType = (defenseType: DefenseType) => {
+    engineRef.current?.setDefenseType(defenseType);
+    if (engineRef.current) setSnapshot(engineRef.current.getSnapshot());
+  };
+
+  const handleSetAircraftType = (aircraftType: AircraftType) => {
+    engineRef.current?.setAircraftType(aircraftType);
+    if (engineRef.current) setSnapshot(engineRef.current.getSnapshot());
+  };
+
   const handleCycleSpeed = () => {
     engineRef.current?.cycleSpeed();
     if (engineRef.current) setSnapshot(engineRef.current.getSnapshot());
@@ -782,6 +796,8 @@ export default function App() {
           onSetSalvo={handleSetSalvo}
           onSetBombType={handleSetBombType}
           onSetDeployMode={handleSetDeployMode}
+          onSetDefenseType={handleSetDefenseType}
+          onSetAircraftType={handleSetAircraftType}
           onCycleSpeed={handleCycleSpeed}
           onUnlockTech={handleUnlockTech}
           onSetTool={handleSetTool}

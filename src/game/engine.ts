@@ -19,6 +19,7 @@ import {
   findWaterPath,
   getDifficultyConfig,
   getMissileBlastTiles,
+  hasActiveRadarNear,
   isCoastalTile,
   NEIGHBORS_4,
   recomputeFactionStats,
@@ -26,12 +27,16 @@ import {
 import {
   ActiveAttack,
   ActiveWorldEvent,
+  AIRCRAFT_TYPES,
+  AircraftType,
   BOMBS,
   BombType,
   BOT_FACTIONS,
   BUILDING_CONFIG,
   BuildingType,
   CompactTileDelta,
+  DEFENSES,
+  DefenseType,
   DEPLOY_MODES,
   DeployMode,
   Difficulty,
@@ -120,6 +125,8 @@ export class GameEngine {
   public missileSalvo: 1 | 3 | 5 = 1;
   public selectedBombType: BombType = 'tactical';
   public selectedDeployMode: DeployMode = 'air';
+  public selectedDefenseType: DefenseType = 'flak';
+  public selectedAircraftType: AircraftType = 'transport';
   public speedMultiplier: 1 | 2 | 3 = 1;
   public unlockedTechs: Set<TechId> = new Set();
   public activeTool: ToolMode = 'attack';
@@ -482,8 +489,20 @@ export class GameEngine {
     this.selectedDeployMode = mode;
   }
 
-  public getDeployCost(fid: FactionId, mode: DeployMode): number {
+  public setDefenseType(defenseType: DefenseType) {
+    this.selectedDefenseType = defenseType;
+  }
+
+  public setAircraftType(aircraftType: AircraftType) {
+    this.selectedAircraftType = aircraftType;
+  }
+
+  public getDeployCost(fid: FactionId, mode: DeployMode, aircraftType?: AircraftType): number {
     if (mode === 'ship' && this.factions[fid].ports > 0) return 0;
+    if (mode === 'air') {
+      const ac = aircraftType ?? (fid === this.localFactionId ? this.selectedAircraftType : 'transport');
+      return AIRCRAFT_TYPES[ac].cost;
+    }
     return DEPLOY_MODES[mode].cost;
   }
 
@@ -797,7 +816,14 @@ export class GameEngine {
     }
 
     if (this.activeTool === 'deploy') {
-      const ok = this.dispatchTroops(me, tx, ty, this.attackRatio, this.selectedDeployMode);
+      const ok = this.dispatchTroops(
+        me,
+        tx,
+        ty,
+        this.attackRatio,
+        this.selectedDeployMode,
+        this.selectedDeployMode === 'air' ? this.selectedAircraftType : undefined
+      );
       if (ok) sound.playDeploy(this.selectedDeployMode);
       else sound.playError();
       return;
@@ -838,13 +864,14 @@ export class GameEngine {
 
     // Building placement tool
     const bType = this.activeTool as BuildingType;
-    const check = canBuildOnTile(this.tiles, player, tx, ty, bType);
+    const defType = bType === 'defense' ? this.selectedDefenseType : undefined;
+    const check = canBuildOnTile(this.tiles, player, tx, ty, bType, defType);
     if (!check.ok) {
       if (check.reason) this.pushNotification(check.reason, '#fca5a5');
       sound.playError();
       return;
     }
-    this.buildStructure(me, tx, ty, bType);
+    this.buildStructure(me, tx, ty, bType, defType);
     sound.playBuild();
   }
 
@@ -1077,13 +1104,22 @@ export class GameEngine {
     if (this.activeTool === 'ally') this.activeTool = 'attack';
   }
 
-  public buildStructure(fid: FactionId, tx: number, ty: number, type: BuildingType): boolean {
+  public buildStructure(
+    fid: FactionId,
+    tx: number,
+    ty: number,
+    type: BuildingType,
+    defenseType: DefenseType = 'flak'
+  ): boolean {
     const f = this.factions[fid];
-    const check = canBuildOnTile(this.tiles, f, tx, ty, type);
+    const resolvedDef: DefenseType = defenseType ?? 'flak';
+    const check = canBuildOnTile(this.tiles, f, tx, ty, type, resolvedDef);
     if (!check.ok) return false;
     const tile = this.tiles[tileIndex(tx, ty)];
-    f.gold -= BUILDING_CONFIG[type].cost;
+    const cost = type === 'defense' ? DEFENSES[resolvedDef].cost : BUILDING_CONFIG[type].cost;
+    f.gold -= cost;
     tile.building = type;
+    tile.defenseType = type === 'defense' ? resolvedDef : undefined;
     tile.defenseBonus = computeTileDefenseBonus(tile);
     tile.captureFlash = 1.0;
 
@@ -1094,13 +1130,14 @@ export class GameEngine {
         ty + 0.5,
         Math.cos(ang) * (1.0 + Math.random()),
         Math.sin(ang) * (1.0 + Math.random()),
-        FACTIONS[fid].borderHex,
+        type === 'defense' ? DEFENSES[resolvedDef].accentHex : FACTIONS[fid].borderHex,
         0.16,
         0.45
       );
     }
-    if (fid === 1) {
-      this.addFloatingText(tx + 0.5, ty, BUILDING_CONFIG[type].name, '#fde68a');
+    if (fid === this.localFactionId && !this.serverControlled && !this.demoMode) {
+      const label = type === 'defense' ? DEFENSES[resolvedDef].name : BUILDING_CONFIG[type].name;
+      this.addFloatingText(tx + 0.5, ty, label, type === 'defense' ? DEFENSES[resolvedDef].accentHex : '#fde68a');
     }
     recomputeFactionStats(this.tiles, this.factions, this.difficulty, this.heroId, this.factionHeroes);
     return true;
@@ -1388,31 +1425,44 @@ export class GameEngine {
     targetX: number,
     targetY: number,
     ratio: number,
-    mode: DeployMode
+    mode: DeployMode,
+    aircraftType?: AircraftType
   ): boolean {
     const f = this.factions[fid];
     if (!f.alive || !inBounds(targetX, targetY)) return false;
 
     const rawTarget = this.tiles[tileIndex(targetX, targetY)];
-    const minTroops = 16;
-    if (f.troops < minTroops) {
-      if (fid === this.localFactionId) {
-        this.pushNotification('برای اعزام نیرو حداقل ۱۶ سرباز لازم است.', '#fca5a5');
+    const acType: AircraftType =
+      mode === 'air'
+        ? (aircraftType ?? (fid === this.localFactionId ? this.selectedAircraftType : 'transport'))
+        : 'transport';
+    const acDef = AIRCRAFT_TYPES[acType];
+    const needsTroops = mode !== 'air' || acDef.usesTroops;
+
+    if (needsTroops) {
+      const minTroops = 16;
+      if (f.troops < minTroops) {
+        if (fid === this.localFactionId && !this.serverControlled && !this.demoMode) {
+          this.pushNotification('برای اعزام نیرو حداقل ۱۶ سرباز لازم است.', '#fca5a5');
+        }
+        return false;
       }
-      return false;
     }
 
-    const goldCost = this.getDeployCost(fid, mode);
+    const goldCost = this.getDeployCost(fid, mode, acType);
     if (f.gold < goldCost) {
-      if (fid === this.localFactionId) {
-        this.pushNotification(`برای اعزام با ${DEPLOY_MODES[mode].name} به ${goldCost} طلا نیاز دارید.`, '#fca5a5');
+      if (fid === this.localFactionId && !this.serverControlled && !this.demoMode) {
+        const label = mode === 'air' ? acDef.name : DEPLOY_MODES[mode].name;
+        this.pushNotification(`برای اعزام با ${label} به ${goldCost} طلا نیاز دارید.`, '#fca5a5');
       }
       return false;
     }
 
     const safeRatio = Math.max(0.1, Math.min(0.95, ratio));
-    const sendTroops = Math.max(12, Math.min(Math.floor(f.troops - 4), Math.floor(f.troops * safeRatio)));
-    if (sendTroops < 10) return false;
+    const sendTroops = needsTroops
+      ? Math.max(12, Math.min(Math.floor(f.troops - 4), Math.floor(f.troops * safeRatio)))
+      : 0;
+    if (needsTroops && sendTroops < 10) return false;
 
     // Break truce if intentionally dispatching onto an ally's territory
     const checkBreakAlly = (owner: FactionId) => {
@@ -1531,22 +1581,28 @@ export class GameEngine {
       return true;
     }
 
-    // mode === 'air' -> Paratrooper drop anywhere on land across oceans & mountains!
-    if (rawTarget.terrain === 'water') {
-      if (fid === this.localFactionId) {
+    // mode === 'air' -> 4 distinct aircraft: transport, fighter, gunship, stealth!
+    if (rawTarget.terrain === 'water' && acDef.usesTroops) {
+      if (fid === this.localFactionId && !this.serverControlled && !this.demoMode) {
         this.pushNotification('چتربازان فقط روی خشکی فرود می‌آیند!', '#fde68a');
       }
       return false;
     }
     const launch = findBestLandLaunchTile(this.tiles, fid, targetX, targetY);
     if (!launch) return false;
-    checkBreakAlly(rawTarget.owner);
-    f.troops -= sendTroops;
+    if (acDef.usesTroops) {
+      checkBreakAlly(rawTarget.owner);
+      f.troops -= sendTroops;
+    }
     f.gold -= goldCost;
-    const speedMult = fid === this.localFactionId && this.unlockedTechs.has('supersonic') ? 1.25 : 1.0;
+    const hasSupersonic =
+      this.factionTechs[fid].has('supersonic') ||
+      (fid === this.localFactionId && this.unlockedTechs.has('supersonic'));
+    const speedMult = hasSupersonic ? 1.25 : 1.0;
     this.units.push({
       id: this.nextId++,
       kind: 'jet',
+      aircraftType: acType,
       owner: fid,
       x: launch.x + 0.5,
       y: launch.y + 0.5,
@@ -1555,17 +1611,29 @@ export class GameEngine {
       targetX: targetX + 0.5,
       targetY: targetY + 0.5,
       progress: 0,
-      speed: DEPLOY_MODES.air.speed * speedMult,
+      speed: acDef.speed * speedMult,
       facingLeft: targetX < launch.x,
-      payloadTroops: sendTroops,
+      payloadTroops: acDef.usesTroops ? sendTroops : undefined,
       targetTileX: targetX,
       targetTileY: targetY,
       deployMode: 'air',
-      reinforceGarrison: rawTarget.owner === fid,
+      loiterTimer: acDef.loiterSec > 0 ? acDef.loiterSec : undefined,
+      orbitAngle: acDef.loiterSec > 0 ? Math.atan2(launch.y - targetY, launch.x - targetX) : undefined,
+      fireCooldown: acDef.loiterSec > 0 ? 0.25 : undefined,
+      reinforceGarrison: acDef.usesTroops ? rawTarget.owner === fid : false,
       dustAccum: 0,
+      hp: acType === 'gunship' ? 85 : acType === 'fighter' ? 60 : acType === 'stealth' ? 50 : 45,
     });
-    if (fid === this.localFactionId) {
-      this.pushNotification(`هواپیمای ترابری با ${sendTroops} چترباز پرواز کرد!`, '#feae34');
+    if (fid === this.localFactionId && !this.serverControlled && !this.demoMode) {
+      const msg =
+        acType === 'fighter'
+          ? 'جنگنده رهگیر به منطقه گشت اعزام شد!'
+          : acType === 'gunship'
+          ? 'بالگرد تهاجمی برای پشتیبانی هوایی پرواز کرد!'
+          : acType === 'stealth'
+          ? `بمب‌افکن پنهان‌کار با ${sendTroops} چترباز و بمب دقیق اعزام شد!`
+          : `هواپیمای ترابری با ${sendTroops} چترباز پرواز کرد!`;
+      this.pushNotification(msg, acDef.accentHex);
     }
     return true;
   }
@@ -2514,6 +2582,205 @@ export class GameEngine {
         continue;
       }
 
+      // Loitering patrol aircraft: Fighter (AA interceptor) & Gunship (ground/wall striker)
+      if (
+        u.kind === 'jet' &&
+        (u.aircraftType === 'fighter' || u.aircraftType === 'gunship') &&
+        u.deployMode === 'air' &&
+        u.loiterTimer !== undefined &&
+        u.progress >= 1 &&
+        u.targetTileX !== undefined &&
+        u.targetTileY !== undefined
+      ) {
+        u.loiterTimer -= dt;
+        const cx = u.targetTileX + 0.5;
+        const cy = u.targetTileY + 0.5;
+        const orbitR = u.aircraftType === 'fighter' ? 2.6 : 1.8;
+        const angSpd = u.aircraftType === 'fighter' ? 2.3 : 1.45;
+        const prevX = u.x;
+        u.orbitAngle = (u.orbitAngle ?? 0) + angSpd * dt;
+        u.x = cx + Math.cos(u.orbitAngle) * orbitR;
+        u.y = cy + Math.sin(u.orbitAngle) * orbitR;
+        if (Math.abs(u.x - prevX) > 0.005) u.facingLeft = u.x < prevX;
+
+        u.dustAccum = (u.dustAccum ?? 0) + dt;
+        if (u.dustAccum >= 0.06) {
+          u.dustAccum = 0;
+          this.spawnParticle(
+            u.x,
+            u.y,
+            0,
+            0,
+            u.aircraftType === 'fighter' ? 'rgba(125, 211, 252, 0.58)' : 'rgba(251, 146, 60, 0.45)',
+            0.12,
+            0.34
+          );
+        }
+
+        u.fireCooldown = (u.fireCooldown ?? 0.3) - dt;
+        if (u.fireCooldown <= 0) {
+          const allies = this.factions[u.owner].allies;
+          if (u.aircraftType === 'fighter') {
+            u.fireCooldown = 0.72;
+            let shot = false;
+            // Priority 1: Intercept incoming enemy bomber jets / missiles!
+            for (const m of this.missiles) {
+              if (m.owner === u.owner || m.bombDetonated || m.intercepted) continue;
+              if (allies[m.owner] && allies[m.owner]! > 0) continue;
+              const mPos = this.getJetWorldPos(m);
+              if (Math.hypot(mPos.x - u.x, mPos.y - u.y) <= 6.8 && Math.hypot(mPos.x - cx, mPos.y - cy) <= 7.5) {
+                this.flakTracers.push({
+                  startX: u.x,
+                  startY: u.y,
+                  endX: mPos.x,
+                  endY: mPos.y,
+                  color: '#38bdf8',
+                  life: 0.24,
+                  maxLife: 0.24,
+                });
+                m.intercepted = true;
+                m.bombDetonated = true;
+                this.shockwaves.push({
+                  x: mPos.x,
+                  y: mPos.y,
+                  radius: 0.2,
+                  maxRadius: 2.8,
+                  color: '#38bdf8',
+                  life: 0.45,
+                  maxLife: 0.45,
+                });
+                if (!this.demoMode) {
+                  this.addFloatingText(mPos.x, mPos.y - 0.35, 'شکار توسط جنگنده!', '#38bdf8');
+                  if (!this.serverControlled) sound.playFlakShot();
+                }
+                shot = true;
+                break;
+              }
+            }
+            // Priority 2: Shoot down enemy aircraft & paratroopers!
+            if (!shot) {
+              for (let ei = this.units.length - 1; ei >= 0; ei--) {
+                const e = this.units[ei];
+                if (e === u || e.owner === u.owner || e.owner === 0) continue;
+                if (allies[e.owner] && allies[e.owner]! > 0) continue;
+                if (e.kind !== 'jet' && !e.isParatrooper) continue;
+                if (Math.hypot(e.x - u.x, e.y - u.y) > 6.8) continue;
+                this.flakTracers.push({
+                  startX: u.x,
+                  startY: u.y,
+                  endX: e.x,
+                  endY: e.y,
+                  color: '#7dd3fc',
+                  life: 0.2,
+                  maxLife: 0.2,
+                });
+                this.spawnParticle(e.x, e.y, (Math.random() - 0.5) * 2.2, (Math.random() - 0.5) * 2.2, '#38bdf8', 0.22, 0.36);
+                this.units.splice(ei, 1);
+                if (ei < i) i--;
+                if (!this.demoMode) {
+                  this.addFloatingText(e.x, e.y - 0.35, 'سرنگون شد!', '#38bdf8');
+                  if (!this.serverControlled) sound.playFlakShot();
+                }
+                break;
+              }
+            }
+          } else {
+            // Gunship: strafe enemy attack waves, ground units, and enemy border walls!
+            u.fireCooldown = 0.88;
+            let shot = false;
+            for (const atk of this.attacks) {
+              if (atk.attacker === u.owner || atk.troops <= 1) continue;
+              if (allies[atk.attacker] && allies[atk.attacker]! > 0) continue;
+              if (Math.hypot(atk.targetX + 0.5 - cx, atk.targetY + 0.5 - cy) > 5.8) continue;
+              atk.troops = Math.max(0, atk.troops - 18);
+              this.flakTracers.push({
+                startX: u.x,
+                startY: u.y,
+                endX: atk.targetX + 0.5,
+                endY: atk.targetY + 0.5,
+                color: '#f97316',
+                life: 0.22,
+                maxLife: 0.22,
+              });
+              this.spawnParticle(atk.targetX + 0.5, atk.targetY + 0.5, (Math.random() - 0.5) * 2.2, (Math.random() - 0.5) * 2.2, '#f97316', 0.2, 0.34);
+              if (!this.demoMode) this.addFloatingText(atk.targetX + 0.5, atk.targetY - 0.25, '-18 بالگرد', '#fb923c');
+              shot = true;
+              break;
+            }
+            if (!shot) {
+              for (let ei = this.units.length - 1; ei >= 0; ei--) {
+                const e = this.units[ei];
+                if (e === u || e.owner === u.owner || e.owner === 0) continue;
+                if (e.kind === 'jet' || e.kind === 'trade') continue;
+                if (allies[e.owner] && allies[e.owner]! > 0) continue;
+                if (Math.hypot(e.x - cx, e.y - cy) > 5.5) continue;
+                this.flakTracers.push({
+                  startX: u.x,
+                  startY: u.y,
+                  endX: e.x,
+                  endY: e.y,
+                  color: '#f97316',
+                  life: 0.22,
+                  maxLife: 0.22,
+                });
+                if (typeof e.payloadTroops === 'number') {
+                  e.payloadTroops -= 18;
+                  if (e.payloadTroops <= 6) {
+                    this.units.splice(ei, 1);
+                    if (ei < i) i--;
+                  }
+                } else {
+                  e.hp = (e.hp ?? 30) - 22;
+                  if (e.hp <= 0) {
+                    this.units.splice(ei, 1);
+                    if (ei < i) i--;
+                  }
+                }
+                shot = true;
+                break;
+              }
+            }
+            if (!shot) {
+              // Rocket enemy border walls near patrol center!
+              for (const t of this.tiles) {
+                if (!t.hasWall || t.wallHp <= 0 || t.owner === 0 || t.owner === u.owner) continue;
+                if (allies[t.owner] && allies[t.owner]! > 0) continue;
+                if (Math.hypot(t.x + 0.5 - cx, t.y + 0.5 - cy) > 5.8) continue;
+                const broke = damageWall(t, 24);
+                this.flakTracers.push({
+                  startX: u.x,
+                  startY: u.y,
+                  endX: t.x + 0.5,
+                  endY: t.y + 0.5,
+                  color: '#fb923c',
+                  life: 0.22,
+                  maxLife: 0.22,
+                });
+                this.spawnParticle(t.x + 0.5, t.y + 0.5, (Math.random() - 0.5) * 2.5, -0.5, '#f97316', 0.2, 0.36);
+                if (!this.demoMode) {
+                  this.addFloatingText(t.x + 0.5, t.y - 0.15, broke ? 'دیوار تخریب شد!' : '-24 دیوار', '#fb923c');
+                }
+                break;
+              }
+            }
+          }
+        }
+
+        if (u.loiterTimer <= 0) {
+          const ex = u.x - (u.startX - cx);
+          const ey = u.y - (u.startY - cy);
+          const len = Math.max(0.5, Math.hypot(ex - u.x, ey - u.y));
+          u.startX = u.x;
+          u.startY = u.y;
+          u.targetX = u.x + ((ex - u.x) / len) * 28;
+          u.targetY = u.y + ((ey - u.y) / len) * 28;
+          u.progress = 0;
+          u.deployMode = undefined;
+          u.loiterTimer = undefined;
+        }
+        continue;
+      }
+
       if (u.path && u.path.length > 0) {
         // Strict tile-by-tile waypoint navigation (ships stay on water, tanks stay on land!)
         const idx = u.pathIndex ?? 0;
@@ -2632,12 +2899,63 @@ export class GameEngine {
       }
 
       if (arrived) {
+        // Fighter & Gunship enter loiter patrol orbit upon reaching target tile!
+        if (
+          u.kind === 'jet' &&
+          (u.aircraftType === 'fighter' || u.aircraftType === 'gunship') &&
+          u.deployMode === 'air' &&
+          u.loiterTimer &&
+          u.loiterTimer > 0
+        ) {
+          u.progress = 1;
+          continue;
+        }
+
         if (
           u.deployMode === 'air' &&
           u.payloadTroops &&
           u.targetTileX !== undefined &&
           u.targetTileY !== undefined
         ) {
+          // Stealth bomber also drops a precision bunker-busting mini-bomb on arrival!
+          if (u.aircraftType === 'stealth') {
+            const stTile = this.tiles[tileIndex(u.targetTileX, u.targetTileY)];
+            if (stTile && stTile.owner !== u.owner) {
+              if (stTile.hasWall && stTile.wallHp > 0) {
+                damageWall(stTile, 80);
+              }
+              stTile.garrisonTroops = Math.max(0, stTile.garrisonTroops * 0.5);
+              stTile.captureFlash = 1.0;
+              stTile.defenseBonus = computeTileDefenseBonus(stTile);
+              this.shockwaves.push({
+                x: u.targetTileX + 0.5,
+                y: u.targetTileY + 0.5,
+                radius: 0.25,
+                maxRadius: 3.4,
+                color: '#a78bfa',
+                life: 0.55,
+                maxLife: 0.55,
+              });
+              for (let p = 0; p < 18; p++) {
+                const a = (Math.PI * 2 * p) / 18;
+                this.spawnParticle(
+                  u.targetTileX + 0.5,
+                  u.targetTileY + 0.5,
+                  Math.cos(a) * (1.6 + Math.random() * 2.5),
+                  Math.sin(a) * (1.6 + Math.random() * 2.5),
+                  p % 2 === 0 ? '#a78bfa' : '#f8fafc',
+                  0.2,
+                  0.48
+                );
+              }
+              if (!this.demoMode) {
+                this.addFloatingText(u.targetTileX + 0.5, u.targetTileY - 0.25, 'ضربه پنهان‌کار!', '#a78bfa');
+                if (!this.serverControlled) sound.playExplosion();
+                this.trauma = Math.min(1, this.trauma + 0.3);
+              }
+            }
+          }
+
           // Drop animated paratroopers right over target and let plane glide off-screen!
           const count = 3;
           for (let k = 0; k < count; k++) {
@@ -2757,39 +3075,47 @@ export class GameEngine {
   }
 
   private updateAirDefense(dt: number) {
-    // 1. Anti-Air Flak against incoming enemy bomber jets / bombs (radius 7.5 tiles)
-    if (this.missiles.length > 0) {
+    const weatherMult = WEATHERS[this.weather].flakMult * (this.activeEvent?.kind === 'radarJam' ? 0.5 : 1.0);
+
+    // 1. Anti-Air Interception (Flak & long-range SAM, boosted by friendly Radar stations!)
+    if (this.missiles.length > 0 || this.units.some((u) => u.kind === 'jet')) {
       this.flakAccum += dt;
       if (this.flakAccum >= 0.6) {
         this.flakAccum = 0;
 
         for (const t of this.tiles) {
           if (t.building !== 'defense' || t.owner === 0 || t.empTimer > 0) continue;
+          const dDef = DEFENSES[t.defenseType ?? 'flak'];
+          if (dDef.aaRadius <= 0) continue;
+
           const fid = t.owner;
+          const allies = this.factions[fid].allies;
+          const radarBoost = hasActiveRadarNear(this.tiles, t.x, t.y, fid);
+          const effRadius = dDef.aaRadius + (radarBoost ? 2.0 : 0);
+          const effChance = Math.min(0.92, (dDef.aaChance + (radarBoost ? 0.18 : 0)) * weatherMult);
+          let firedAA = false;
+
+          // Priority A: Intercept incoming bomber jets / bombs
           for (const m of this.missiles) {
             if (m.owner === fid || m.bombDetonated || m.intercepted) continue;
-            if (this.factions[fid].allies[m.owner] && this.factions[fid].allies[m.owner]! > 0) continue;
+            if (allies[m.owner] && allies[m.owner]! > 0) continue;
             const pos = this.getJetWorldPos(m);
             const dist = Math.hypot(pos.x - (t.x + 0.5), pos.y - (t.y + 0.5));
-            if (dist > 7.5) continue;
+            if (dist > effRadius) continue;
 
-            // Fire glowing AA flak tracer burst!
             this.flakTracers.push({
               startX: t.x + 0.5,
               startY: t.y + 0.5,
               endX: pos.x,
               endY: pos.y,
-              color: fid === 1 ? '#7dd3fc' : '#fde047',
-              life: 0.24,
-              maxLife: 0.24,
+              color: dDef.id === 'sam' ? '#38bdf8' : fid === 1 ? '#7dd3fc' : '#fde047',
+              life: dDef.id === 'sam' ? 0.3 : 0.24,
+              maxLife: dDef.id === 'sam' ? 0.3 : 0.24,
             });
-            if (!this.demoMode) sound.playFlakShot();
-            this.spawnParticle(pos.x, pos.y, (Math.random() - 0.5) * 1.4, (Math.random() - 0.5) * 1.4, '#feae34', 0.26, 0.28);
+            if (!this.demoMode && !this.serverControlled) sound.playFlakShot();
+            this.spawnParticle(pos.x, pos.y, (Math.random() - 0.5) * 1.4, (Math.random() - 0.5) * 1.4, dDef.accentHex, 0.26, 0.28);
 
-            // Chance to intercept bomb scaled by weather & Radar Jam world event!
-            const flakChance =
-              0.2 * WEATHERS[this.weather].flakMult * (this.activeEvent?.kind === 'radarJam' ? 0.5 : 1.0);
-            if (Math.random() < flakChance) {
+            if (Math.random() < effChance) {
               m.intercepted = true;
               m.bombDetonated = true;
               this.shockwaves.push({
@@ -2801,10 +3127,65 @@ export class GameEngine {
                 life: 0.45,
                 maxLife: 0.45,
               });
-              this.addFloatingText(pos.x, pos.y - 0.4, 'رهگیری شد!', '#7dd3fc');
               if (!this.demoMode) {
-                this.pushNotification(`پدافند ${FACTIONS[fid].name} یک بمب را در آسمان رهگیری کرد!`, '#7dd3fc');
+                this.addFloatingText(pos.x, pos.y - 0.4, dDef.id === 'sam' ? 'رهگیری سام!' : 'رهگیری شد!', '#7dd3fc');
+                this.pushNotification(`پدافند ${dDef.name} ${FACTIONS[fid].name} یک بمب را رهگیری کرد!`, '#7dd3fc');
               }
+            }
+            firedAA = true;
+            break;
+          }
+
+          if (firedAA) continue;
+
+          // Priority B: Shoot down enemy aircraft (transport, fighter, gunship, stealth)!
+          for (let ui = this.units.length - 1; ui >= 0; ui--) {
+            const u = this.units[ui];
+            if (u.kind !== 'jet' || u.owner === fid || u.owner === 0) continue;
+            if (allies[u.owner] && allies[u.owner]! > 0) continue;
+            const dist = Math.hypot(u.x - (t.x + 0.5), u.y - (t.y + 0.5));
+            if (dist > effRadius) continue;
+
+            const acType = u.aircraftType ?? 'transport';
+            const acDef = AIRCRAFT_TYPES[acType];
+            // Radar dramatically strips stealth evasion (0.8 -> 0.35)!
+            const stealthExposed = acType === 'stealth' && hasActiveRadarNear(this.tiles, u.x, u.y, fid);
+            const evasion = stealthExposed ? 0.35 : acDef.evasion;
+
+            this.flakTracers.push({
+              startX: t.x + 0.5,
+              startY: t.y + 0.5,
+              endX: u.x,
+              endY: u.y,
+              color: dDef.id === 'sam' ? '#38bdf8' : '#fde047',
+              life: 0.26,
+              maxLife: 0.26,
+            });
+            if (!this.demoMode && !this.serverControlled && fid === this.localFactionId) sound.playFlakShot();
+
+            // Check stealth / maneuver evasion before rolling hit
+            if (Math.random() < evasion) {
+              if (acType === 'stealth' && !this.demoMode) {
+                this.addFloatingText(u.x, u.y - 0.3, 'گریز از رادار', '#a78bfa');
+              }
+              break;
+            }
+
+            if (Math.random() < effChance) {
+              this.shockwaves.push({
+                x: u.x,
+                y: u.y,
+                radius: 0.2,
+                maxRadius: 2.4,
+                color: dDef.accentHex,
+                life: 0.4,
+                maxLife: 0.4,
+              });
+              this.spawnParticle(u.x, u.y, (Math.random() - 0.5) * 2.2, (Math.random() - 0.5) * 2.2, '#f97316', 0.24, 0.38);
+              if (!this.demoMode) {
+                this.addFloatingText(u.x, u.y - 0.45, `${acDef.name} سرنگون شد!`, '#fca5a5');
+              }
+              this.units.splice(ui, 1);
             }
             break;
           }
@@ -2812,53 +3193,57 @@ export class GameEngine {
       }
     }
 
-    // 2. Active Perimeter Artillery against enemy ground/naval/paratrooper units AND enemy attack waves (radius 5.2 tiles)
+    // 2. Active Perimeter Artillery (Flak short-range & Heavy Artillery long-range + wall shelling!)
     this.turretArtilleryAccum += dt;
     if (this.turretArtilleryAccum < 0.95) return;
     this.turretArtilleryAccum = 0;
 
     for (const t of this.tiles) {
       if (t.building !== 'defense' || t.owner === 0 || t.empTimer > 0) continue;
+      const dDef = DEFENSES[t.defenseType ?? 'flak'];
+      if (dDef.artilleryRadius <= 0) continue;
+
       const fid = t.owner;
       const allies = this.factions[fid].allies;
+      const techMult = this.factionTechs[fid].has('artillery') ? 1.33 : 1.0;
+      const dmg = Math.round(dDef.artilleryDamage * techMult);
       let fired = false;
 
-      // Priority A: Shoot down approaching enemy units / transports / tanks / paratroopers!
+      // Priority A: Shell approaching enemy units / transports / tanks / paratroopers
       for (let ui = this.units.length - 1; ui >= 0; ui--) {
         const u = this.units[ui];
         if (u.owner === fid || u.owner === 0) continue;
         if (u.kind === 'trade' || u.kind === 'jet') continue;
         if (allies[u.owner] && allies[u.owner]! > 0) continue;
         const dist = Math.hypot(u.x - (t.x + 0.5), u.y - (t.y + 0.5));
-        if (dist > 5.2) continue;
+        if (dist > dDef.artilleryRadius) continue;
 
         this.flakTracers.push({
           startX: t.x + 0.5,
           startY: t.y + 0.5,
           endX: u.x,
           endY: u.y,
-          color: fid === 1 ? '#feae34' : '#fb923c',
-          life: 0.22,
-          maxLife: 0.22,
+          color: dDef.id === 'artillery' ? '#f97316' : fid === 1 ? '#feae34' : '#fb923c',
+          life: 0.24,
+          maxLife: 0.24,
         });
-        if (!this.demoMode && dist < 5.5 && fid === this.localFactionId) {
+        if (!this.demoMode && !this.serverControlled && fid === this.localFactionId) {
           sound.playFlakShot();
         }
         for (let k = 0; k < 5; k++) {
-          this.spawnParticle(u.x, u.y, (Math.random() - 0.5) * 2.2, (Math.random() - 0.5) * 2.2, '#feae34', 0.16, 0.28);
+          this.spawnParticle(u.x, u.y, (Math.random() - 0.5) * 2.2, (Math.random() - 0.5) * 2.2, dDef.accentHex, 0.16, 0.28);
         }
 
-        const dmg = this.factionTechs[fid].has('artillery') ? 16 : 12;
         if (typeof u.payloadTroops === 'number') {
           u.payloadTroops -= dmg;
-          this.addFloatingText(u.x, u.y - 0.35, `-${dmg}`, '#feae34');
+          this.addFloatingText(u.x, u.y - 0.35, `-${dmg}`, dDef.accentHex);
           if (u.payloadTroops <= 6) {
             this.shockwaves.push({
               x: u.x,
               y: u.y,
               radius: 0.15,
               maxRadius: 1.8,
-              color: '#feae34',
+              color: dDef.accentHex,
               life: 0.32,
               maxLife: 0.32,
             });
@@ -2873,7 +3258,7 @@ export class GameEngine {
               y: u.y,
               radius: 0.15,
               maxRadius: 1.6,
-              color: '#feae34',
+              color: dDef.accentHex,
               life: 0.3,
               maxLife: 0.3,
             });
@@ -2886,34 +3271,59 @@ export class GameEngine {
 
       if (fired) continue;
 
-      // Priority B: Shell active enemy attack waves marching near this turret!
+      // Priority B: Shell active enemy attack waves marching within radius!
       for (const atk of this.attacks) {
         if (atk.attacker === fid || atk.troops <= 1) continue;
         if (allies[atk.attacker] && allies[atk.attacker]! > 0) continue;
         const dist = Math.hypot(atk.targetX + 0.5 - (t.x + 0.5), atk.targetY + 0.5 - (t.y + 0.5));
-        if (dist > 5.2) continue;
+        if (dist > dDef.artilleryRadius) continue;
 
-        const dmg = this.factionTechs[fid].has('artillery') ? 16 : 12;
         atk.troops = Math.max(0, atk.troops - dmg);
         this.flakTracers.push({
           startX: t.x + 0.5,
           startY: t.y + 0.5,
           endX: atk.targetX + 0.5,
           endY: atk.targetY + 0.5,
-          color: fid === 1 ? '#feae34' : '#fb923c',
-          life: 0.22,
-          maxLife: 0.22,
+          color: dDef.id === 'artillery' ? '#f97316' : fid === 1 ? '#feae34' : '#fb923c',
+          life: 0.24,
+          maxLife: 0.24,
         });
-        this.addFloatingText(atk.targetX + 0.5, atk.targetY - 0.25, `-${dmg} توپخانه`, '#feae34');
+        this.addFloatingText(atk.targetX + 0.5, atk.targetY - 0.25, `-${dmg} توپخانه`, dDef.accentHex);
         this.spawnParticle(
           atk.targetX + 0.5,
           atk.targetY + 0.5,
           (Math.random() - 0.5) * 2.0,
           (Math.random() - 0.5) * 2.0,
-          '#feae34',
+          dDef.accentHex,
           0.2,
           0.32
         );
+        fired = true;
+        break;
+      }
+
+      if (fired || dDef.wallDamage <= 0) continue;
+
+      // Priority C: Heavy Artillery shells enemy border walls within range!
+      for (const wt of this.tiles) {
+        if (!wt.hasWall || wt.wallHp <= 0 || wt.owner === 0 || wt.owner === fid) continue;
+        if (allies[wt.owner] && allies[wt.owner]! > 0) continue;
+        if (Math.hypot(wt.x + 0.5 - (t.x + 0.5), wt.y + 0.5 - (t.y + 0.5)) > dDef.artilleryRadius) continue;
+
+        const broke = damageWall(wt, dDef.wallDamage);
+        this.flakTracers.push({
+          startX: t.x + 0.5,
+          startY: t.y + 0.5,
+          endX: wt.x + 0.5,
+          endY: wt.y + 0.5,
+          color: '#f97316',
+          life: 0.26,
+          maxLife: 0.26,
+        });
+        this.spawnParticle(wt.x + 0.5, wt.y + 0.5, (Math.random() - 0.5) * 2.4, -0.5, '#f97316', 0.2, 0.34);
+        if (!this.demoMode) {
+          this.addFloatingText(wt.x + 0.5, wt.y - 0.15, broke ? 'دیوار با هویتزر فروریخت!' : `-${dDef.wallDamage} دیوار`, '#fb923c');
+        }
         break;
       }
     }
@@ -2983,6 +3393,7 @@ export class GameEngine {
       if (tile.building && tile.building !== 'hq') {
         if (m.bombType !== 'cluster' || tile.building === 'defense' || tile.building === 'barracks') {
           tile.building = null;
+          tile.defenseType = undefined;
         }
       }
       tile.garrisonTroops = 0;
@@ -3334,11 +3745,33 @@ export class GameEngine {
       }
     }
 
-    // Prefer air paratroopers when affordable (and not saving for a missile), ship on coastal targets, tank on land!
-    const airCost = this.getDeployCost(fid, 'air');
+    // Smart aircraft selection: Fighter vs incoming missiles/jets, Gunship vs walls/attacks, Stealth vs defended bases!
+    const airCost = this.getDeployCost(fid, 'air', 'transport');
     const shipCost = this.getDeployCost(fid, 'ship');
+
+    const incomingThreat = this.missiles.find(
+      (m) => m.owner !== fid && !m.bombDetonated && !m.intercepted && !(bot.allies[m.owner] && bot.allies[m.owner]! > 0)
+    );
+    if (incomingThreat && !savingForMissile && bot.gold >= AIRCRAFT_TYPES.fighter.cost + 8) {
+      if (this.dispatchTroops(fid, Math.floor(incomingThreat.targetX), Math.floor(incomingThreat.targetY), 0.2, 'air', 'fighter')) {
+        return;
+      }
+    }
+    if ((target.hasWall || this.attacks.some((a) => a.attacker !== fid && a.defender === fid)) && !savingForMissile && bot.gold >= AIRCRAFT_TYPES.gunship.cost + 12 && Math.random() < 0.45) {
+      if (this.dispatchTroops(fid, target.x, target.y, 0.2, 'air', 'gunship')) {
+        return;
+      }
+    }
+    if (!savingForMissile && bot.gold >= AIRCRAFT_TYPES.stealth.cost + 15 && target.owner !== 0 && this.factions[target.owner].defenses > 0 && Math.random() < 0.35) {
+      if (this.dispatchTroops(fid, target.x, target.y, 0.28, 'air', 'stealth')) {
+        if (!this.demoMode && target.owner === 1) {
+          this.pushNotification(`هشدار! بمب‌افکن پنهان‌کار ${FACTIONS[fid].name} به سمت قلمرو شما پرواز کرد!`, '#a78bfa');
+        }
+        return;
+      }
+    }
     if (!savingForMissile && bot.gold >= airCost + 10 && (archetype === 'aggressive' || Math.random() < 0.5)) {
-      if (this.dispatchTroops(fid, target.x, target.y, 0.28, 'air')) {
+      if (this.dispatchTroops(fid, target.x, target.y, 0.28, 'air', 'transport')) {
         if (!this.demoMode && target.owner === 1) {
           this.pushNotification(`هشدار! چتربازان ${FACTIONS[fid].name} به سمت قلمرو شما اعزام شدند!`, '#feae34');
           this.addPing(fid, target.x, target.y, 'چترباز!');
@@ -3449,7 +3882,18 @@ export class GameEngine {
       if (bt === 'port' && bot.ports >= 3) continue;
       if (bot.gold < BUILDING_CONFIG[bt].cost) continue;
 
-      const candidates = myTiles.filter((t) => canBuildOnTile(this.tiles, bot, t.x, t.y, bt).ok);
+      let chosenDef: DefenseType = 'flak';
+      if (bt === 'defense') {
+        const myRadars = this.tiles.filter((t) => t.owner === fid && t.building === 'defense' && t.defenseType === 'radar').length;
+        const mySams = this.tiles.filter((t) => t.owner === fid && t.building === 'defense' && t.defenseType === 'sam').length;
+        const myArts = this.tiles.filter((t) => t.owner === fid && t.building === 'defense' && t.defenseType === 'artillery').length;
+        if (myRadars === 0 && bot.defenses >= 1 && bot.gold >= DEFENSES.radar.cost) chosenDef = 'radar';
+        else if (mySams < 2 && bot.gold >= DEFENSES.sam.cost && Math.random() < 0.55) chosenDef = 'sam';
+        else if (myArts < 2 && bot.gold >= DEFENSES.artillery.cost && Math.random() < 0.55) chosenDef = 'artillery';
+        else chosenDef = 'flak';
+      }
+
+      const candidates = myTiles.filter((t) => canBuildOnTile(this.tiles, bot, t.x, t.y, bt, chosenDef).ok);
       if (candidates.length === 0) continue;
 
       let chosen = candidates[Math.floor(Math.random() * candidates.length)];
@@ -3463,10 +3907,10 @@ export class GameEngine {
             return nt.owner !== 0 && nt.owner !== fid && nt.terrain !== 'water';
           })
         );
-        if (threatBorder) chosen = threatBorder;
+        if (threatBorder && chosenDef !== 'radar') chosen = threatBorder;
       }
 
-      this.buildStructure(fid, chosen.x, chosen.y, bt);
+      this.buildStructure(fid, chosen.x, chosen.y, bt, chosenDef);
       return;
     }
   }
@@ -3642,13 +4086,14 @@ export class GameEngine {
 
     for (let i = 0; i < total; i++) {
       const t = this.tiles[i];
-      const h = `${t.owner}|${t.building ?? ''}|${Math.round(t.garrisonTroops)}|${t.fireTimer > 0.1 ? 1 : 0}|${t.empTimer > 0.1 ? 1 : 0}|${t.craterTimer > 0.1 ? 1 : 0}|${Math.round(t.wallHp)}`;
+      const h = `${t.owner}|${t.building ?? ''}|${t.defenseType ?? ''}|${Math.round(t.garrisonTroops)}|${t.fireTimer > 0.1 ? 1 : 0}|${t.empTimer > 0.1 ? 1 : 0}|${t.craterTimer > 0.1 ? 1 : 0}|${Math.round(t.wallHp)}`;
       if (!hashMatches || this.prevTileHash[i] !== h) {
         this.prevTileHash[i] = h;
         changedTiles.push({
           idx: i,
           owner: t.owner,
           building: t.building,
+          defenseType: t.defenseType,
           garrison: Math.round(t.garrisonTroops),
           fire: Math.round(t.fireTimer),
           emp: Math.round(t.empTimer),
@@ -3725,6 +4170,7 @@ export class GameEngine {
       if (t.owner !== d.owner) t.captureFlash = 0.85;
       t.owner = d.owner;
       t.building = d.building;
+      t.defenseType = d.defenseType;
       t.garrisonTroops = d.garrison;
       t.fireTimer = d.fire;
       t.empTimer = d.emp;
@@ -3806,6 +4252,8 @@ export class GameEngine {
       missileSalvo: this.missileSalvo,
       selectedBombType: this.selectedBombType,
       selectedDeployMode: this.selectedDeployMode,
+      selectedDefenseType: this.selectedDefenseType,
+      selectedAircraftType: this.selectedAircraftType,
       garrisonCount,
       garrisonTroops: Math.round(garrisonTroops),
       speedMultiplier: this.speedMultiplier,

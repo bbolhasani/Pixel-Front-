@@ -9,8 +9,10 @@ import {
 } from './rules';
 import { SpriteAtlas } from './sprites';
 import {
+  AIRCRAFT_TYPES,
   BOMBS,
   BuildingType,
+  DEFENSES,
   DEPLOY_MODES,
   FACTIONS,
   MAP_HEIGHT,
@@ -479,6 +481,46 @@ export class GameRenderer {
             ctx.strokeStyle = `rgba(254, 174, 52, ${0.4 + p * 0.55})`;
             ctx.lineWidth = 2;
             ctx.strokeRect(px - 1, py - 1, ts + 2, ts + 2);
+          } else if (t.building === 'defense' && t.owner !== 0) {
+            const dt = t.defenseType ?? 'flak';
+            const dDef = DEFENSES[dt];
+            const cx = px + ts / 2;
+            const cy = py + ts / 2;
+            if (dt === 'radar' && t.empTimer <= 0) {
+              // Subtle emerald radar coverage ring + rotating sweep arm
+              ctx.save();
+              ctx.strokeStyle = 'rgba(99, 199, 77, 0.22)';
+              ctx.lineWidth = 1.2;
+              ctx.setLineDash([5, 5]);
+              ctx.beginPath();
+              ctx.arc(cx, cy, ts * dDef.radarRadius, 0, Math.PI * 2);
+              ctx.stroke();
+              ctx.setLineDash([]);
+              const ang = this.animTime * 2.1 + x * 0.4 + y * 0.3;
+              ctx.strokeStyle = 'rgba(134, 239, 172, 0.52)';
+              ctx.lineWidth = 1.6;
+              ctx.beginPath();
+              ctx.moveTo(cx, cy);
+              ctx.lineTo(cx + Math.cos(ang) * ts * 2.0, cy + Math.sin(ang) * ts * 2.0);
+              ctx.stroke();
+              // Green dish dot
+              ctx.fillStyle = '#63c74d';
+              ctx.fillRect(Math.round(cx - 3), Math.round(cy - ts * 0.32), 6, 4);
+              ctx.restore();
+            } else if (dt === 'sam') {
+              // Cyan twin missile rack badge
+              ctx.fillStyle = '#102438';
+              ctx.fillRect(px + Math.round(ts * 0.54), py + Math.round(ts * 0.04), Math.max(6, Math.round(ts * 0.38)), Math.max(6, Math.round(ts * 0.42)));
+              ctx.fillStyle = '#38bdf8';
+              ctx.fillRect(px + Math.round(ts * 0.6), py + Math.round(ts * 0.1), 2, Math.max(4, Math.round(ts * 0.3)));
+              ctx.fillRect(px + Math.round(ts * 0.76), py + Math.round(ts * 0.1), 2, Math.max(4, Math.round(ts * 0.3)));
+            } else if (dt === 'artillery') {
+              // Orange heavy cannon barrel badge
+              ctx.fillStyle = '#26161d';
+              ctx.fillRect(px + Math.round(ts * 0.48), py + Math.round(ts * 0.16), Math.max(7, Math.round(ts * 0.54)), Math.max(4, Math.round(ts * 0.22)));
+              ctx.fillStyle = '#f97316';
+              ctx.fillRect(px + Math.round(ts * 0.52), py + Math.round(ts * 0.2), Math.max(5, Math.round(ts * 0.44)), Math.max(2, Math.round(ts * 0.14)));
+            }
           } else if (this.engine.weather === 'dusk' && (t.building === 'city' || t.building === 'factory' || t.building === 'barracks')) {
             ctx.fillStyle = 'rgba(254, 224, 120, 0.75)';
             ctx.fillRect(px + Math.round(ts * 0.26), py + Math.round(ts * 0.42), 2, 2);
@@ -698,13 +740,17 @@ export class GameRenderer {
       } else if (tool === 'deploy') {
         const me = this.engine.localFactionId;
         const mode = this.engine.selectedDeployMode;
+        const acType = this.engine.selectedAircraftType;
+        const acDef = AIRCRAFT_TYPES[acType];
         const dDef = DEPLOY_MODES[mode];
+        const accentHex = mode === 'air' ? acDef.accentHex : dDef.accentHex;
+        const needsTroops = mode !== 'air' || acDef.usesTroops;
         const ht = tiles[tileIndex(x, y)];
         const isWater = ht.terrain === 'water';
-        const cost = this.engine.getDeployCost(me, mode);
+        const cost = this.engine.getDeployCost(me, mode, acType);
         const f = this.engine.factions[me];
-        const canAfford = f.gold >= cost && f.troops >= 16;
-        const valid = (mode === 'ship' ? true : !isWater) && canAfford;
+        const canAfford = f.gold >= cost && (!needsTroops || f.troops >= 16);
+        const valid = (mode === 'ship' || !needsTroops ? true : !isWater) && canAfford;
         const origin =
           mode === 'ship'
             ? findLaunchCoastTile(tiles, me, x, y)
@@ -712,7 +758,7 @@ export class GameRenderer {
 
         if (origin) {
           ctx.save();
-          ctx.strokeStyle = valid ? dDef.accentHex : '#e43b44';
+          ctx.strokeStyle = valid ? accentHex : '#e43b44';
           ctx.lineWidth = 2.2;
           ctx.setLineDash([7, 5]);
           ctx.lineDashOffset = -this.animTime * 36;
@@ -721,17 +767,32 @@ export class GameRenderer {
           ctx.lineTo(px + ts / 2, py + ts / 2);
           ctx.stroke();
           ctx.setLineDash([]);
-          ctx.fillStyle = valid ? dDef.accentHex : '#e43b44';
+          ctx.fillStyle = valid ? accentHex : '#e43b44';
           ctx.beginPath();
           ctx.arc((origin.x + 0.5) * ts, (origin.y + 0.5) * ts, Math.max(4, ts * 0.35), 0, Math.PI * 2);
           ctx.fill();
           ctx.restore();
         }
 
+        // Show patrol radius for Fighter / Gunship
+        if (mode === 'air' && (acType === 'fighter' || acType === 'gunship')) {
+          ctx.save();
+          ctx.strokeStyle = valid ? `${accentHex}cc` : '#e43b44';
+          ctx.fillStyle = valid ? `${accentHex}18` : 'rgba(228, 59, 68, 0.1)';
+          ctx.lineWidth = 1.6;
+          ctx.setLineDash([6, 4]);
+          ctx.beginPath();
+          ctx.arc(px + ts / 2, py + ts / 2, ts * (acType === 'fighter' ? 6.8 : 5.8), 0, Math.PI * 2);
+          ctx.fill();
+          ctx.stroke();
+          ctx.setLineDash([]);
+          ctx.restore();
+        }
+
         const pulse = 0.65 + 0.35 * Math.sin(this.animTime * 9);
-        ctx.fillStyle = valid ? `${dDef.accentHex}38` : 'rgba(228, 59, 68, 0.35)';
+        ctx.fillStyle = valid ? `${accentHex}38` : 'rgba(228, 59, 68, 0.35)';
         ctx.fillRect(px, py, ts, ts);
-        ctx.strokeStyle = valid ? dDef.accentHex : '#e43b44';
+        ctx.strokeStyle = valid ? accentHex : '#e43b44';
         ctx.lineWidth = 2.2;
         ctx.beginPath();
         ctx.arc(px + ts / 2, py + ts / 2, ts * (0.85 + pulse * 0.45), 0, Math.PI * 2);
@@ -739,17 +800,18 @@ export class GameRenderer {
 
         // Compact mode + troops + cost label above target tile
         const send = Math.max(12, Math.floor(f.troops * this.engine.attackRatio));
+        const unitLabel = mode === 'air' ? acDef.name : dDef.name;
         const label =
-          isWater && mode !== 'ship'
+          isWater && mode !== 'ship' && needsTroops
             ? 'روی خشکی کلیک کنید'
-            : `${dDef.name} · ${send} نیرو${cost > 0 ? ` · ${cost} طلا` : ' · رایگان'}`;
+            : `${unitLabel} · ${needsTroops ? `${send} نیرو` : 'بدون نیرو'}${cost > 0 ? ` · ${cost} طلا` : ' · رایگان'}`;
         ctx.save();
         ctx.font = 'bold 11px "Vazirmatn", sans-serif';
         const tw = ctx.measureText(label).width;
         const bx = px + ts / 2 - tw / 2 - 7;
         const by = py - 24;
         ctx.fillStyle = 'rgba(15, 28, 42, 0.92)';
-        ctx.strokeStyle = valid ? dDef.accentHex : '#e43b44';
+        ctx.strokeStyle = valid ? accentHex : '#e43b44';
         ctx.lineWidth = 1.5;
         ctx.fillRect(bx, by, tw + 14, 19);
         ctx.strokeRect(bx, by, tw + 14, 19);
@@ -800,27 +862,59 @@ export class GameRenderer {
         ctx.restore();
       } else if (tool !== 'attack' && tool !== 'ally') {
         const me = this.engine.localFactionId;
-        const check = canBuildOnTile(tiles, this.engine.factions[me], x, y, tool as BuildingType);
+        const selDef = tool === 'defense' ? this.engine.selectedDefenseType : undefined;
+        const check = canBuildOnTile(tiles, this.engine.factions[me], x, y, tool as BuildingType, selDef);
         ctx.fillStyle = check.ok ? 'rgba(99, 199, 77, 0.42)' : 'rgba(228, 59, 68, 0.45)';
         ctx.fillRect(px, py, ts, ts);
         if (tool === 'defense') {
-          // Outer AA flak interception ring (7.5 tiles)
-          ctx.strokeStyle = check.ok ? '#38bdf8' : '#fca5a5';
-          ctx.lineWidth = 1.6;
-          ctx.setLineDash([6, 4]);
-          ctx.beginPath();
-          ctx.arc(px + ts / 2, py + ts / 2, ts * 7.5, 0, Math.PI * 2);
-          ctx.stroke();
-          // Inner active artillery & anti-unit ring (5.2 tiles)
-          ctx.strokeStyle = check.ok ? '#feae34' : '#fca5a5';
-          ctx.fillStyle = check.ok ? 'rgba(254, 174, 52, 0.1)' : 'rgba(228, 59, 68, 0.1)';
-          ctx.lineWidth = 1.8;
-          ctx.setLineDash([4, 3]);
-          ctx.beginPath();
-          ctx.arc(px + ts / 2, py + ts / 2, ts * 5.2, 0, Math.PI * 2);
-          ctx.fill();
-          ctx.stroke();
+          const dDef = DEFENSES[this.engine.selectedDefenseType];
+          if (dDef.aaRadius > 0) {
+            ctx.strokeStyle = check.ok ? (dDef.id === 'sam' ? '#38bdf8' : '#7dd3fc') : '#fca5a5';
+            ctx.fillStyle = check.ok && dDef.id === 'sam' ? 'rgba(56, 189, 248, 0.1)' : 'rgba(0,0,0,0)';
+            ctx.lineWidth = dDef.id === 'sam' ? 2.0 : 1.6;
+            ctx.setLineDash([6, 4]);
+            ctx.beginPath();
+            ctx.arc(px + ts / 2, py + ts / 2, ts * dDef.aaRadius, 0, Math.PI * 2);
+            if (dDef.id === 'sam') ctx.fill();
+            ctx.stroke();
+          }
+          if (dDef.artilleryRadius > 0) {
+            ctx.strokeStyle = check.ok ? dDef.accentHex : '#fca5a5';
+            ctx.fillStyle = check.ok ? `${dDef.accentHex}1c` : 'rgba(228, 59, 68, 0.1)';
+            ctx.lineWidth = 1.8;
+            ctx.setLineDash([4, 3]);
+            ctx.beginPath();
+            ctx.arc(px + ts / 2, py + ts / 2, ts * dDef.artilleryRadius, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.stroke();
+          }
+          if (dDef.radarRadius > 0) {
+            ctx.strokeStyle = check.ok ? '#63c74d' : '#fca5a5';
+            ctx.fillStyle = check.ok ? 'rgba(99, 199, 77, 0.1)' : 'rgba(228, 59, 68, 0.1)';
+            ctx.lineWidth = 1.8;
+            ctx.setLineDash([7, 4]);
+            ctx.beginPath();
+            ctx.arc(px + ts / 2, py + ts / 2, ts * dDef.radarRadius, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.stroke();
+          }
           ctx.setLineDash([]);
+          const label = check.ok ? `${dDef.name} · ${dDef.cost} طلا` : check.reason || 'ناممکن';
+          ctx.save();
+          ctx.font = 'bold 10px "Vazirmatn", sans-serif';
+          const tw = ctx.measureText(label).width;
+          const bx = px + ts / 2 - tw / 2 - 7;
+          const by = Math.max(4, py - 22);
+          ctx.fillStyle = 'rgba(15, 28, 42, 0.92)';
+          ctx.strokeStyle = check.ok ? dDef.accentHex : '#e43b44';
+          ctx.lineWidth = 1.5;
+          ctx.fillRect(bx, by, tw + 14, 18);
+          ctx.strokeRect(bx, by, tw + 14, 18);
+          ctx.fillStyle = check.ok ? '#f8fafc' : '#fca5a5';
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.fillText(label, px + ts / 2, by + 9);
+          ctx.restore();
         }
         if (atlas && check.ok) {
           ctx.globalAlpha = 0.82;
@@ -998,11 +1092,14 @@ export class GameRenderer {
       }
 
       if (u.deployMode === 'tank' || u.deployMode === 'air' || u.deployMode === 'ship') {
-        const ringColor = DEPLOY_MODES[u.deployMode].accentHex;
+        const ringColor =
+          u.deployMode === 'air' && u.aircraftType
+            ? AIRCRAFT_TYPES[u.aircraftType].accentHex
+            : DEPLOY_MODES[u.deployMode].accentHex;
         ctx.save();
         ctx.strokeStyle = ringColor;
         ctx.lineWidth = 1.8;
-        ctx.globalAlpha = 0.72;
+        ctx.globalAlpha = u.aircraftType === 'stealth' ? 0.52 : 0.72;
         ctx.beginPath();
         ctx.arc(ux, uy, size * 0.56, 0, Math.PI * 2);
         ctx.stroke();
@@ -1014,6 +1111,76 @@ export class GameRenderer {
         ctx.beginPath();
         ctx.ellipse(ux, uy + ts * 0.85, size * 0.35, size * 0.16, 0, 0, Math.PI * 2);
         ctx.fill();
+
+        // Distinct crisp silhouette for Gunship (spinning rotor), Stealth (flying wing), Fighter (delta), Transport (jet sprite)
+        if (u.aircraftType === 'gunship') {
+          ctx.save();
+          ctx.translate(Math.round(ux), Math.round(uy));
+          if (u.facingLeft) ctx.scale(-1, 1);
+          // Fuselage
+          ctx.fillStyle = '#26161d';
+          ctx.fillRect(-size * 0.38, -size * 0.16, size * 0.72, size * 0.32);
+          ctx.fillStyle = '#f97316';
+          ctx.fillRect(-size * 0.32, -size * 0.1, size * 0.58, size * 0.2);
+          ctx.fillStyle = '#38bdf8';
+          ctx.fillRect(size * 0.08, -size * 0.08, size * 0.16, size * 0.1);
+          // Spinning overhead rotor blade
+          const rot = this.animTime * 24 + u.id;
+          ctx.strokeStyle = '#e2e8f0';
+          ctx.lineWidth = 2;
+          ctx.beginPath();
+          ctx.moveTo(Math.cos(rot) * size * 0.5, Math.sin(rot) * size * 0.14 - size * 0.2);
+          ctx.lineTo(-Math.cos(rot) * size * 0.5, -Math.sin(rot) * size * 0.14 - size * 0.2);
+          ctx.stroke();
+          ctx.restore();
+          continue;
+        }
+        if (u.aircraftType === 'stealth') {
+          ctx.save();
+          ctx.translate(Math.round(ux), Math.round(uy));
+          const heading = Math.atan2(u.targetY - u.startY, u.targetX - u.startX);
+          ctx.rotate(heading);
+          ctx.globalAlpha = 0.88;
+          ctx.fillStyle = '#1e1b4b';
+          ctx.strokeStyle = '#a78bfa';
+          ctx.lineWidth = 1.6;
+          ctx.beginPath();
+          ctx.moveTo(size * 0.48, 0);
+          ctx.lineTo(-size * 0.36, -size * 0.52);
+          ctx.lineTo(-size * 0.18, 0);
+          ctx.lineTo(-size * 0.36, size * 0.52);
+          ctx.closePath();
+          ctx.fill();
+          ctx.stroke();
+          ctx.fillStyle = '#ddd6fe';
+          ctx.fillRect(size * 0.05, -2, 5, 4);
+          ctx.restore();
+          continue;
+        }
+        if (u.aircraftType === 'fighter') {
+          ctx.save();
+          ctx.translate(Math.round(ux), Math.round(uy));
+          const ang =
+            u.loiterTimer !== undefined && u.progress >= 1
+              ? (u.orbitAngle ?? 0) + Math.PI / 2
+              : Math.atan2(u.targetY - u.startY, u.targetX - u.startX);
+          ctx.rotate(ang);
+          ctx.fillStyle = '#0f172a';
+          ctx.strokeStyle = '#38bdf8';
+          ctx.lineWidth = 1.5;
+          ctx.beginPath();
+          ctx.moveTo(size * 0.5, 0);
+          ctx.lineTo(-size * 0.34, -size * 0.38);
+          ctx.lineTo(-size * 0.18, 0);
+          ctx.lineTo(-size * 0.34, size * 0.38);
+          ctx.closePath();
+          ctx.fill();
+          ctx.stroke();
+          ctx.fillStyle = '#7dd3fc';
+          ctx.fillRect(0, -1.5, size * 0.25, 3);
+          ctx.restore();
+          continue;
+        }
       }
 
       ctx.save();

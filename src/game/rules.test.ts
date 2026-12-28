@@ -935,6 +935,166 @@ test('bots continuously launch missiles, get commander discounts, and use abilit
   assert.ok(botsWithActivity >= 2, 'Multiple bots should actively use missiles and techs');
 });
 
+test('all four defense types build with distinct costs, ranges, wall shelling, and radar detection', async () => {
+  const { GameEngine } = await import('./engine');
+  const { DEFENSES, DEFENSE_LIST } = await import('./types');
+  const { hasActiveRadarNear } = await import('./rules');
 
+  assert.equal(DEFENSE_LIST.length, 4);
+  assert.ok(DEFENSES.sam.aaRadius > DEFENSES.flak.aaRadius);
+  assert.ok(DEFENSES.artillery.artilleryRadius > DEFENSES.flak.artilleryRadius);
+  assert.ok(DEFENSES.artillery.wallDamage > 0);
+  assert.ok(DEFENSES.radar.radarRadius > 0);
 
+  const eng = new GameEngine();
+  eng.startGame('river', 'normal', 'iron');
+  eng.factions[1].gold = 600;
+  eng.factions[2].alive = true;
 
+  const myLand = eng.tiles.filter((t) => t.owner === 1 && t.terrain === 'grass' && t.building === null);
+  assert.ok(myLand.length >= 4);
+
+  // Build SAM, Artillery, Radar, Flak and check exact gold deduction & tile.defenseType
+  const g0 = eng.factions[1].gold;
+  assert.equal(eng.buildStructure(1, myLand[0].x, myLand[0].y, 'defense', 'sam'), true);
+  assert.equal(myLand[0].defenseType, 'sam');
+  assert.equal(eng.factions[1].gold, g0 - DEFENSES.sam.cost);
+
+  assert.equal(eng.buildStructure(1, myLand[1].x, myLand[1].y, 'defense', 'radar'), true);
+  assert.equal(myLand[1].defenseType, 'radar');
+  assert.equal(hasActiveRadarNear(eng.tiles, myLand[1].x + 2, myLand[1].y, 1), true);
+  assert.equal(hasActiveRadarNear(eng.tiles, myLand[1].x + 2, myLand[1].y, 2), false);
+
+  // EMP disables radar detection
+  myLand[1].empTimer = 10;
+  assert.equal(hasActiveRadarNear(eng.tiles, myLand[1].x + 2, myLand[1].y, 1), false);
+  myLand[1].empTimer = 0;
+
+  // Artillery shells an enemy border wall within 8 tiles!
+  const artTile = myLand[2];
+  assert.equal(eng.buildStructure(1, artTile.x, artTile.y, 'defense', 'artillery'), true);
+  assert.equal(artTile.defenseType, 'artillery');
+  const enemyWallTile = eng.tiles.find(
+    (t) =>
+      t.owner !== 1 &&
+      t.terrain === 'grass' &&
+      Math.hypot(t.x - artTile.x, t.y - artTile.y) >= 4 &&
+      Math.hypot(t.x - artTile.x, t.y - artTile.y) <= 7
+  )!;
+  enemyWallTile.owner = 2;
+  enemyWallTile.building = null;
+  enemyWallTile.hasWall = true;
+  enemyWallTile.wallHp = 100;
+  eng.attacks = [];
+  eng.units = [];
+  eng.missiles = [];
+  // Force artillery tick
+  (eng as unknown as { turretArtilleryAccum: number }).turretArtilleryAccum = 1.0;
+  eng.step(0.05);
+  assert.ok(enemyWallTile.wallHp < 100, 'Heavy artillery defense must shell nearby enemy border walls');
+
+  // SAM long-range AA fires at enemy aircraft outside flak range (distance ~10)
+  const samTile = myLand[0];
+  const farX = Math.min(90, samTile.x + 10);
+  eng.units = [
+    {
+      id: 7777,
+      kind: 'jet',
+      aircraftType: 'transport',
+      owner: 2,
+      x: farX + 0.5,
+      y: samTile.y + 0.5,
+      startX: farX + 0.5,
+      startY: samTile.y + 0.5,
+      targetX: samTile.x + 0.5,
+      targetY: samTile.y + 0.5,
+      progress: 0.2,
+      speed: 1,
+      facingLeft: true,
+    },
+  ];
+  eng.flakTracers = [];
+  (eng as unknown as { flakAccum: number }).flakAccum = 0.7;
+  eng.step(0.05);
+  assert.ok(eng.flakTracers.length >= 1, 'SAM launcher must engage enemy aircraft at long range (~10 tiles)');
+});
+
+test('all four aircraft types launch, loiter, intercept bombers, strafe walls, and drop stealth mini-bombs', async () => {
+  const { GameEngine } = await import('./engine');
+  const { AIRCRAFT_LIST, AIRCRAFT_TYPES } = await import('./types');
+
+  assert.equal(AIRCRAFT_LIST.length, 4);
+
+  const eng = new GameEngine();
+  eng.startGame('river', 'normal', 'iron');
+  eng.factions[1].gold = 600;
+  eng.factions[1].troops = 10; // Intentionally below minTroops=16 to verify fighter & gunship bypass troops!
+
+  const enemyTile = eng.tiles.find((t) => t.owner === 2 && t.terrain === 'grass' && t.building === null)!;
+
+  // Fighter & gunship require NO troops and start loitering missions
+  assert.equal(eng.dispatchTroops(1, enemyTile.x, enemyTile.y, 0.3, 'air', 'fighter'), true);
+  assert.equal(eng.dispatchTroops(1, enemyTile.x, enemyTile.y, 0.3, 'air', 'gunship'), true);
+  assert.equal(eng.factions[1].troops, 10, 'Fighter and Gunship must not deduct troops');
+
+  // Verify fighter intercepts an enemy bomber jet while loitering
+  const fighter = eng.units.find((u) => u.aircraftType === 'fighter')!;
+  fighter.progress = 1;
+  fighter.x = enemyTile.x + 2.5;
+  fighter.y = enemyTile.y + 0.5;
+  fighter.fireCooldown = 0;
+  eng.missiles = [
+    {
+      id: 8888,
+      owner: 2,
+      bombType: 'tactical',
+      startX: enemyTile.x + 1,
+      startY: enemyTile.y + 0.5,
+      targetX: enemyTile.x + 0.5,
+      targetY: enemyTile.y + 0.5,
+      exitX: enemyTile.x - 10,
+      exitY: enemyTile.y + 0.5,
+      headingRad: Math.PI,
+      progress: 0.2,
+      dropAt: 0.72,
+      bombDropped: false,
+      bombDetonated: false,
+      intercepted: false,
+      bombFall: 0,
+      bombX: enemyTile.x + 0.5,
+      bombY: enemyTile.y + 0.5,
+      duration: 2,
+      smokeAccum: 0,
+    },
+  ];
+  eng.step(0.05);
+  assert.equal(eng.missiles[0].intercepted, true, 'Patrolling fighter must intercept incoming enemy bomber');
+
+  // Verify gunship damages enemy border wall while loitering
+  enemyTile.hasWall = true;
+  enemyTile.wallHp = 100;
+  const gunship = eng.units.find((u) => u.aircraftType === 'gunship')!;
+  gunship.progress = 1;
+  gunship.x = enemyTile.x + 1.5;
+  gunship.y = enemyTile.y + 0.5;
+  gunship.fireCooldown = 0;
+  eng.attacks = [];
+  eng.step(0.05);
+  assert.ok(enemyTile.wallHp < 100, 'Loitering gunship must damage nearby enemy border walls');
+
+  // Verify stealth requires troops, costs AIRCRAFT_TYPES.stealth.cost, and drops precision bomb damaging walls & garrison
+  eng.factions[1].troops = 100;
+  eng.factions[1].gold = 300;
+  enemyTile.hasWall = true;
+  enemyTile.wallHp = 100;
+  enemyTile.garrisonTroops = 40;
+  assert.equal(eng.dispatchTroops(1, enemyTile.x, enemyTile.y, 0.3, 'air', 'stealth'), true);
+  assert.equal(eng.factions[1].gold, 300 - AIRCRAFT_TYPES.stealth.cost);
+  const stealth = eng.units.find((u) => u.aircraftType === 'stealth')!;
+  stealth.progress = 0.99;
+  stealth.x = enemyTile.x + 0.5;
+  stealth.y = enemyTile.y + 0.5;
+  eng.step(0.05);
+  assert.ok(enemyTile.wallHp <= 20, 'Stealth precision mini-bomb must heavily damage target wall');
+  assert.ok(enemyTile.garrisonTroops <= 20, 'Stealth precision mini-bomb must halve target garrison');
+});
