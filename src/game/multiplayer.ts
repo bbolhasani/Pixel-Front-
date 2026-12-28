@@ -58,7 +58,8 @@ export class MultiplayerClient {
     return (
       window.location.protocol === 'file:' ||
       window.origin === 'null' ||
-      !window.location.host
+      !window.location.host ||
+      window.location.hostname.endsWith('.github.io')
     );
   }
 
