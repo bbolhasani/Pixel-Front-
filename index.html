@@ -18,21 +18,29 @@
       } else {
         window.addEventListener('DOMContentLoaded', function () {
           setTimeout(function () {
-            if (document.querySelector('script[src*="@vite/client"]')) return;
+            if (document.querySelector('script[src*="@vite"]')) return;
             var r = document.getElementById('root');
             if (!r || r.children.length > 0) return;
-            fetch('./dist/index.html', { method: 'HEAD' })
+            var base = window.location.pathname.endsWith('/')
+              ? window.location.pathname
+              : window.location.pathname.replace(/[^/]*$/, '');
+            var target = base + 'dist/index.html';
+            fetch(target, { cache: 'no-store' })
               .then(function (res) {
-                if (res.ok && (res.headers.get('content-type') || '').indexOf('html') !== -1) {
-                  window.location.replace('./dist/index.html');
+                if (!res.ok) throw new Error('missing');
+                return res.text();
+              })
+              .then(function (txt) {
+                if (txt.indexOf('id="root"') !== -1 && txt.indexOf('data-dev-redirect') === -1) {
+                  window.location.replace(target);
                 } else {
-                  r.innerHTML = '<div dir="rtl" style="min-height:100vh;display:flex;align-items:center;justify-content:center;padding:24px;font-family:sans-serif;text-align:center"><div><h2 style="margin:0 0 8px;color:#feae34">نسخه ساخته‌شده بازی پیدا نشد</h2><p style="margin:0;color:#cbd5e1;font-size:14px">لطفاً فایل <code dir="ltr">dist/index.html</code> را باز کنید یا در تنظیمات GitHub Pages گزینه <b>GitHub Actions</b> را فعال نمایید.</p></div></div>';
+                  throw new Error('invalid');
                 }
               })
               .catch(function () {
-                r.innerHTML = '<div dir="rtl" style="min-height:100vh;display:flex;align-items:center;justify-content:center;padding:24px;font-family:sans-serif;text-align:center"><div><h2 style="margin:0 0 8px;color:#feae34">نسخه ساخته‌شده بازی پیدا نشد</h2><p style="margin:0;color:#cbd5e1;font-size:14px">لطفاً فایل <code dir="ltr">dist/index.html</code> را باز کنید یا در تنظیمات GitHub Pages گزینه <b>GitHub Actions</b> را فعال نمایید.</p></div></div>';
+                r.innerHTML = '<div dir="rtl" style="min-height:100vh;display:flex;align-items:center;justify-content:center;padding:24px;font-family:sans-serif;text-align:center"><div><h2 style="margin:0 0 8px;color:#feae34">نسخه ساخته‌شده بازی پیدا نشد</h2><p style="margin:0 0 8px;color:#cbd5e1;font-size:14px">این صفحه نسخه سورس پروژه است. برای اجرا:</p><p style="margin:0;color:#94a3b8;font-size:13px;line-height:1.9">۱) در GitHub به <b style="color:#f8fafc">Settings → Pages → Source</b> بروید و <b style="color:#feae34">GitHub Actions</b> را انتخاب کنید.<br/>۲) یا پس از ساخت پروژه، فایل <code dir="ltr" style="color:#7dd3fc">dist/index.html</code> را مستقیم باز کنید.</p></div></div>';
               });
-          }, 600);
+          }, 1200);
         });
       }
     </script>
