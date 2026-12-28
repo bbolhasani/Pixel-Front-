@@ -1,0 +1,770 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { generateMap, tileIndex } from './mapGen';
+import {
+  canBuildOnTile,
+  computeCaptureCost,
+  evaluateMatchOutcome,
+  getMissileBlastTiles,
+  recomputeFactionStats,
+} from './rules';
+import { FactionId, FactionState, MAP_HEIGHT, MAP_WIDTH, VICTORY_LAND_SHARE } from './types';
+
+function makeFactions(): Record<FactionId, FactionState> {
+  const mk = (id: FactionId): FactionState => ({
+    id,
+    troops: 100,
+    maxTroops: 400,
+    gold: 200,
+    goldPerSec: 0,
+    troopsPerSec: 0,
+    tilesOwned: 0,
+    cities: 0,
+    factories: 0,
+    barracks: 0,
+    defenses: 0,
+    ports: 0,
+    silos: 0,
+    alive: id !== 0,
+    hqX: 0,
+    hqY: 0,
+    peakTiles: 0,
+    peakTroops: 0,
+    missilesLaunched: 0,
+    capturesCount: 0,
+    allies: {},
+    aiCooldown: 1,
+    aiBuildCooldown: 5,
+    aiMissileCooldown: 20,
+  });
+  return { 0: mk(0), 1: mk(1), 2: mk(2), 3: mk(3), 4: mk(4) };
+}
+
+test('map generation creates fair open spawns and exact tile count for all maps', () => {
+  for (const mapId of ['river', 'islands', 'continent'] as const) {
+    const gm = generateMap(mapId, 123);
+    assert.equal(gm.tiles.length, MAP_WIDTH * MAP_HEIGHT);
+    assert.ok(gm.totalLandTiles > 300, `Expected substantial land on ${mapId}`);
+
+    for (const fid of [1, 2, 3, 4] as FactionId[]) {
+      const sp = gm.spawns[fid];
+      const hq = gm.tiles[tileIndex(sp.x, sp.y)];
+      assert.equal(hq.owner, fid);
+      assert.equal(hq.building, 'hq');
+      assert.equal(hq.terrain, 'grass');
+      const owned = gm.tiles.filter((t) => t.owner === fid).length;
+      assert.equal(owned, 21, `Each faction should start with 21 tiles on ${mapId}`);
+      const barracksCount = gm.tiles.filter((t) => t.owner === fid && t.building === 'barracks').length;
+      assert.equal(barracksCount, 1, `Each faction should start with 1 barracks on ${mapId}`);
+    }
+  }
+});
+
+test('recomputeFactionStats computes troop capacity and S-curve growth', () => {
+  const gm = generateMap('continent', 1);
+  const factions = makeFactions();
+  recomputeFactionStats(gm.tiles, factions, 'normal');
+
+  assert.equal(factions[1].tilesOwned, 21);
+  assert.ok(factions[1].maxTroops > 700);
+  assert.ok(factions[1].troopsPerSec > 0);
+  assert.ok(factions[1].goldPerSec > 0);
+
+  // Adding a city boosts maxTroops by 300
+  const prevMax = factions[1].maxTroops;
+  const openTile = gm.tiles.find((t) => t.owner === 1 && t.building === null)!;
+  openTile.building = 'city';
+  recomputeFactionStats(gm.tiles, factions, 'normal');
+  assert.equal(factions[1].maxTroops, prevMax + 300);
+});
+
+test('computeCaptureCost respects terrain and defense turret bonuses', () => {
+  const gm = generateMap('river', 7);
+  const grass = gm.tiles.find((t) => t.owner === 0 && t.terrain === 'grass' && t.building === null)!;
+  const mtn = gm.tiles.find((t) => t.owner === 0 && t.terrain === 'mountain')!;
+  const grassCost = computeCaptureCost(grass, 1, null);
+  const mtnCost = computeCaptureCost(mtn, 1, null);
+  assert.ok(mtnCost > grassCost * 2);
+
+  // Enemy defense post increases capture cost significantly
+  const factions = makeFactions();
+  factions[2].tilesOwned = 10;
+  factions[2].troops = 100;
+  grass.owner = 2;
+  grass.defenseBonus = 1.0;
+  const normalEnemyCost = computeCaptureCost(grass, 1, factions[2]);
+  grass.defenseBonus = 2.65;
+  const defendedEnemyCost = computeCaptureCost(grass, 1, factions[2]);
+  assert.ok(defendedEnemyCost > normalEnemyCost * 2);
+});
+
+test('canBuildOnTile enforces ownership, gold, and coastal requirement for port', () => {
+  const gm = generateMap('islands', 5);
+  const factions = makeFactions();
+  const ownEmpty = gm.tiles.find((t) => t.owner === 1 && t.building === null)!;
+
+  assert.equal(canBuildOnTile(gm.tiles, factions[1], ownEmpty.x, ownEmpty.y, 'city').ok, true);
+
+  // Poor faction rejected
+  factions[1].gold = 10;
+  assert.equal(canBuildOnTile(gm.tiles, factions[1], ownEmpty.x, ownEmpty.y, 'city').ok, false);
+
+  // Cannot build on neutral tile
+  factions[1].gold = 500;
+  const neutral = gm.tiles.find((t) => t.owner === 0 && t.terrain === 'grass')!;
+  assert.equal(canBuildOnTile(gm.tiles, factions[1], neutral.x, neutral.y, 'city').ok, false);
+
+  // Inland tile rejects port
+  const hq = gm.tiles[tileIndex(gm.spawns[1].x, gm.spawns[1].y)];
+  const inland = gm.tiles.find(
+    (t) => t.owner === 1 && t.building === null && Math.abs(t.x - hq.x) + Math.abs(t.y - hq.y) === 1
+  )!;
+  assert.equal(canBuildOnTile(gm.tiles, factions[1], inland.x, inland.y, 'port').ok, false);
+});
+
+test('missile blast returns symmetric circular tile set inside bounds', () => {
+  const centerBlast = getMissileBlastTiles(20, 14, 2);
+  assert.ok(centerBlast.length >= 13 && centerBlast.length <= 21);
+
+  const cornerBlast = getMissileBlastTiles(0, 0, 2);
+  assert.ok(cornerBlast.length < centerBlast.length);
+  assert.ok(cornerBlast.every((idx) => idx >= 0 && idx < MAP_WIDTH * MAP_HEIGHT));
+});
+
+test('evaluateMatchOutcome triggers victory at land threshold or elimination, defeat at 0 tiles', () => {
+  const factions = makeFactions();
+  const totalLand = 1000;
+  factions[1].tilesOwned = 100;
+  factions[2].tilesOwned = 100;
+  factions[3].tilesOwned = 0;
+  factions[3].alive = false;
+  factions[4].tilesOwned = 0;
+  factions[4].alive = false;
+  assert.equal(evaluateMatchOutcome(factions, totalLand), 'ongoing');
+
+  // Threshold victory
+  factions[1].tilesOwned = Math.ceil(totalLand * VICTORY_LAND_SHARE);
+  assert.equal(evaluateMatchOutcome(factions, totalLand), 'victory');
+
+  // Elimination victory
+  factions[1].tilesOwned = 200;
+  factions[2].alive = false;
+  factions[2].tilesOwned = 0;
+  assert.equal(evaluateMatchOutcome(factions, totalLand), 'victory');
+
+  // Defeat
+  factions[1].alive = false;
+  factions[1].tilesOwned = 0;
+  assert.equal(evaluateMatchOutcome(factions, totalLand), 'defeat');
+});
+
+test('findWaterPath strictly follows water tiles and rejects land-blocked routes', async () => {
+  const { findWaterPath } = await import('./rules');
+  const gm = generateMap('continent', 11);
+  // Make a clean horizontal water channel on row 0 and separate lake at row 20
+  const start = { x: 0, y: 0 };
+  const goal = { x: 5, y: 0 };
+  const path = findWaterPath(gm.tiles, start.x, start.y, goal.x, goal.y);
+  assert.ok(path && path.length >= 6);
+  for (const pt of path!) {
+    const tx = Math.floor(pt.x);
+    const ty = Math.floor(pt.y);
+    assert.equal(gm.tiles[tileIndex(tx, ty)].terrain, 'water', 'Ship path must NEVER cross land!');
+  }
+
+  // Block row 0 with a wall of grass from y=0..27 at x=3
+  for (let y = 0; y < MAP_HEIGHT; y++) {
+    gm.tiles[tileIndex(3, y)].terrain = 'grass';
+  }
+  const blocked = findWaterPath(gm.tiles, 0, 0, 5, 0);
+  assert.equal(blocked, null, 'Ship path must return null when blocked by land');
+});
+
+test('gold income is deliberately slow and hero passive bonuses apply', () => {
+  const gm = generateMap('continent', 3);
+  const fIron = makeFactions();
+  recomputeFactionStats(gm.tiles, fIron, 'normal', 'iron');
+  assert.ok(fIron[1].goldPerSec > 0.5 && fIron[1].goldPerSec < 2.2, `Expected slow base gold rate, got ${fIron[1].goldPerSec}`);
+
+  const fEcon = makeFactions();
+  recomputeFactionStats(gm.tiles, fEcon, 'normal', 'economist');
+  assert.ok(fEcon[1].goldPerSec > fIron[1].goldPerSec * 1.25);
+  assert.ok(fEcon[1].troopsPerSec > fIron[1].troopsPerSec * 1.2);
+
+  const grass = gm.tiles.find((t) => t.owner === 0 && t.terrain === 'grass' && t.building === null)!;
+  const costIron = computeCaptureCost(grass, 1, null, 'iron');
+  const costEcon = computeCaptureCost(grass, 1, null, 'economist');
+  assert.ok(costIron < costEcon, 'Iron commander must have stronger/cheaper attacks');
+});
+
+test('barracks boost attack strength and garrisons boost tile defense', async () => {
+  const { computeBarracksAttackBonus, computeTileDefenseBonus, findNearestCoastNearTarget } = await import('./rules');
+  const gm = generateMap('river', 9);
+  const grass = gm.tiles.find((t) => t.owner === 0 && t.terrain === 'grass' && t.building === null)!;
+
+  assert.equal(computeBarracksAttackBonus(0), 1);
+  assert.ok(computeBarracksAttackBonus(2) > computeBarracksAttackBonus(0));
+  assert.ok(computeCaptureCost(grass, 1, null, 'iron', 2) < computeCaptureCost(grass, 1, null, 'iron', 0));
+
+  const baseDef = computeTileDefenseBonus(grass);
+  grass.garrisonTroops = 50;
+  assert.ok(computeTileDefenseBonus(grass) > baseDef);
+
+  // Coastal snapping finds a shoreline tile near interior land
+  const coastal = findNearestCoastNearTarget(gm.tiles, gm.spawns[1].x, gm.spawns[1].y, 2, 20);
+  assert.ok(coastal !== null && coastal.terrain !== 'water');
+});
+
+test('tech upgrades alter combat stats and bomber jets drop bombs precisely at target', async () => {
+  const gm = generateMap('river', 4);
+  const factions = makeFactions();
+  factions[1].tilesOwned = 20;
+  factions[1].troops = 200;
+  factions[2].tilesOwned = 20;
+  factions[2].troops = 200;
+  const t = gm.tiles.find((x) => x.owner === 0 && x.terrain === 'grass' && x.building === null)!;
+  t.owner = 2;
+
+  const baseAtk = computeCaptureCost(t, 1, factions[2], 'iron', 0, false, false);
+  const artAtk = computeCaptureCost(t, 1, factions[2], 'iron', 0, true, false);
+  assert.ok(artAtk < baseAtk, 'Artillery tech must strengthen player attacks');
+
+  t.owner = 1;
+  const baseDef = computeCaptureCost(t, 2, factions[1], 'iron', 0, false, false);
+  const armDef = computeCaptureCost(t, 2, factions[1], 'iron', 0, false, true);
+  assert.ok(armDef > baseDef, 'Armor tech must strengthen player defense');
+
+  const { GameEngine } = await import('./engine');
+  const eng = new GameEngine();
+  eng.startGame('river', 'normal', 'striker');
+  eng.triggerHeroAbility(); // queues 2 free bomber jets!
+  eng.step(0.05);
+  assert.ok(eng.missiles.length >= 1);
+  const jet = eng.missiles[0];
+  assert.equal(jet.bombDropped, false);
+  // Advance jet to exact drop progress and verify jet sits directly over target!
+  jet.progress = jet.dropAt;
+  const pos = eng.getJetWorldPos(jet);
+  assert.ok(Math.hypot(pos.x - jet.targetX, pos.y - jet.targetY) < 0.01, 'Jet must be directly over target when bomb drops');
+});
+
+test('conquest combo multiplier, XP rank progression, and medals compute accurately', async () => {
+  const {
+    computeComboGoldBonus,
+    computeComboMultiplier,
+    computeMatchXp,
+    evaluateMedals,
+    getRankInfo,
+  } = await import('./progression');
+
+  assert.equal(computeComboMultiplier(0), 1);
+  assert.equal(computeComboMultiplier(5), 2);
+  assert.equal(computeComboMultiplier(10), 3);
+  assert.equal(computeComboMultiplier(16), 4);
+  assert.equal(computeComboMultiplier(25), 5);
+  assert.ok(computeComboGoldBonus(5) > computeComboGoldBonus(1));
+
+  const r1 = getRankInfo(0);
+  const r2 = getRankInfo(500);
+  assert.equal(r1.level, 1);
+  assert.ok(r2.level > r1.level);
+  assert.ok(r2.progressPct >= 0 && r2.progressPct <= 100);
+
+  const winXp = computeMatchXp({
+    won: true,
+    elapsedSec: 180,
+    captures: 200,
+    cratesClaimed: 2,
+    eliminations: 3,
+    missilesLaunched: 4,
+    peakSharePct: 75,
+    bestCombo: 18,
+    difficulty: 'hard',
+  });
+  const loseXp = computeMatchXp({
+    won: false,
+    elapsedSec: 180,
+    captures: 20,
+    cratesClaimed: 0,
+    eliminations: 0,
+    missilesLaunched: 0,
+    peakSharePct: 12,
+    bestCombo: 3,
+    difficulty: 'easy',
+  });
+  assert.ok(winXp > loseXp * 3);
+
+  const medals = evaluateMedals({
+    won: true,
+    elapsedSec: 180,
+    captures: 200,
+    cratesClaimed: 2,
+    eliminations: 3,
+    missilesLaunched: 4,
+    peakSharePct: 75,
+    bestCombo: 18,
+    difficulty: 'normal',
+  });
+  assert.equal(medals.length, 3);
+});
+
+test('supply crates spawn, award rewards, and update snapshot cleanly', async () => {
+  const { GameEngine } = await import('./engine');
+  const eng = new GameEngine();
+  eng.startGame('river', 'normal', 'iron');
+  const startGold = eng.factions[1].gold;
+  const startTroops = eng.factions[1].troops;
+
+  const targetTile = eng.tiles.find((t) => t.owner === 0 && t.terrain === 'grass' && t.building === null)!;
+  const crate = eng.spawnSupplyCrate(targetTile);
+  assert.ok(crate !== null);
+  assert.equal(eng.supplyCrates.length, 1);
+
+  const claimed = eng.claimSupplyCrate(crate!.id, 1);
+  assert.equal(claimed, true);
+  assert.equal(eng.supplyCrates.length, 0);
+  assert.equal(eng.cratesClaimed, 1);
+  assert.ok(
+    eng.factions[1].gold > startGold ||
+      eng.factions[1].troops > startTroops ||
+      eng.pendingMissiles.length > 0,
+    'Claiming crate must grant gold, troops, or airstrike'
+  );
+  const snap = eng.getSnapshot();
+  assert.equal(snap.cratesClaimed, 1);
+  assert.ok(snap.careerLevel >= 1);
+});
+
+test('all five bomb types apply distinct costs, discounts, and tactical effects', async () => {
+  const { BOMBS, BOMB_LIST } = await import('./types');
+  const { GameEngine } = await import('./engine');
+
+  assert.equal(BOMB_LIST.length, 5);
+  assert.ok(BOMBS.nuclear.radius > BOMBS.tactical.radius);
+  assert.ok(BOMBS.nuclear.troopLossMult < BOMBS.tactical.troopLossMult);
+
+  const eng = new GameEngine();
+  eng.startGame('river', 'normal', 'striker');
+  eng.setBombType('nuclear');
+  assert.equal(eng.getMissileCost(1), Math.round(BOMBS.nuclear.cost * 0.7), 'Striker discount applies to selected bomb');
+  eng.setBombType('emp');
+  assert.equal(eng.getMissileCost(1), Math.round(BOMBS.emp.cost * 0.7));
+  assert.equal(eng.getSnapshot().selectedBombType, 'emp');
+
+  // Helper: place an enemy defense turret + garrison tile and trigger a specific bomb detonation
+  const setupTarget = () => {
+    const t = eng.tiles.find((x) => x.owner === 0 && x.terrain === 'grass' && x.building === null && x.x > 10 && x.x < 80 && x.y > 10 && x.y < 44)!;
+    t.owner = 2;
+    t.building = 'defense';
+    t.garrisonTroops = 40;
+    t.defenseBonus = 2.65;
+    t.fireTimer = 0;
+    t.empTimer = 0;
+    t.craterTimer = 0;
+    eng.factions[2].alive = true;
+    eng.factions[2].troops = 300;
+    return t;
+  };
+
+  const dropBombNow = (tx: number, ty: number, bombType: 'tactical' | 'cluster' | 'napalm' | 'emp' | 'nuclear') => {
+    const prev = eng.missiles.length;
+    eng.factions[1].gold = 1000;
+    const siloTile = eng.tiles.find((x) => x.owner === 1 && x.building === null && x.terrain !== 'water')!;
+    siloTile.building = 'silo';
+    eng.factions[1].silos = 1;
+    const ok = eng.launchMissile(1, tx, ty, 1, bombType);
+    assert.equal(ok, true, `Should launch ${bombType} bomb`);
+    eng.hitstop = 0;
+    eng.step(0.05); // dequeue pendingMissile
+    assert.ok(eng.missiles.length > prev);
+    const m = eng.missiles[eng.missiles.length - 1];
+    assert.equal(m.bombType, bombType);
+    // Advance jet directly to drop & detonate immediately
+    m.progress = m.dropAt;
+    m.bombDropped = true;
+    m.bombFall = 0.99;
+    eng.hitstop = 0;
+    eng.step(0.05);
+  };
+
+  // 1) EMP disables defense & lowers capture cost while keeping building & owner intact
+  const tEmp = setupTarget();
+  const baseDefCost = computeCaptureCost(tEmp, 1, eng.factions[2], 'striker');
+  dropBombNow(tEmp.x, tEmp.y, 'emp');
+  assert.ok(tEmp.empTimer > 10, 'EMP must stun target tiles');
+  assert.equal(tEmp.building, 'defense', 'EMP leaves buildings intact');
+  assert.equal(tEmp.owner, 2, 'EMP leaves ownership intact');
+  const empDefCost = computeCaptureCost(tEmp, 1, eng.factions[2], 'striker');
+  assert.ok(empDefCost < baseDefCost, 'EMP must cut enemy tile defense bonus');
+  assert.ok(tEmp.garrisonTroops < 40, 'EMP must halve garrison troops');
+
+  // Verify EMP'd defense turret cannot fire AA flak tracers
+  eng.flakTracers = [];
+  eng.missiles.push({
+    id: 99999,
+    owner: 1,
+    bombType: 'tactical',
+    startX: tEmp.x + 1,
+    startY: tEmp.y + 1,
+    targetX: tEmp.x + 0.5,
+    targetY: tEmp.y + 0.5,
+    exitX: tEmp.x + 10,
+    exitY: tEmp.y + 10,
+    headingRad: 0,
+    progress: 0.2,
+    dropAt: 0.72,
+    bombDropped: false,
+    bombDetonated: false,
+    intercepted: false,
+    bombFall: 0,
+    bombX: tEmp.x + 0.5,
+    bombY: tEmp.y + 0.5,
+    duration: 2,
+    smokeAccum: 0,
+  });
+  eng.tiles.forEach((x) => {
+    if (x !== tEmp && x.building === 'defense') x.building = null;
+  });
+  // Step enough for flakAccum >= 0.65
+  for (let i = 0; i < 16; i++) eng.step(0.05);
+  assert.equal(eng.flakTracers.length, 0, 'EMP-disabled AA turret must not fire flak tracers');
+  eng.missiles = [];
+
+  // 2) Napalm sets fireTimer and reduces defense bonus
+  const tNap = setupTarget();
+  const preNapCost = computeCaptureCost(tNap, 1, eng.factions[2], 'striker');
+  dropBombNow(tNap.x, tNap.y, 'napalm');
+  assert.ok(tNap.fireTimer > 8, 'Napalm must ignite tile with fireTimer');
+  tNap.owner = 2; // compare same-owner defense penalty
+  const postNapCost = computeCaptureCost(tNap, 1, eng.factions[2], 'striker');
+  assert.ok(postNapCost < preNapCost, 'Napalm fire must reduce tile defense');
+
+  // 3) Cluster spares fortified HQ while destroying nearby defense post
+  const enemyHq = eng.tiles[tileIndex(eng.factions[2].hqX, eng.factions[2].hqY)];
+  const adjTile = eng.tiles.find((x) => x.terrain !== 'water' && Math.abs(x.x - enemyHq.x) === 1 && x.y === enemyHq.y)!;
+  adjTile.owner = 2;
+  adjTile.building = 'defense';
+  dropBombNow(enemyHq.x, enemyHq.y, 'cluster');
+  assert.equal(enemyHq.building, 'hq', 'Cluster bomb must spare fortified HQ');
+  assert.equal(adjTile.building, null, 'Cluster bomb must shred nearby defense turret');
+
+  // 4) Nuclear wipes more faction troops & leaves a longer crater than tactical
+  const tNuke = setupTarget();
+  const beforeNukeTroops = eng.factions[2].troops;
+  dropBombNow(tNuke.x, tNuke.y, 'nuclear');
+  assert.ok(tNuke.craterTimer >= 30, 'Nuclear blast must leave a long-lasting crater');
+  assert.ok(eng.factions[2].troops <= Math.max(8, beforeNukeTroops * 0.4), 'Nuclear blast must wipe ~65% of enemy troops');
+});
+
+test('weather, world events, map pings, and multiplayer sync operate deterministically', async () => {
+  const { WEATHERS } = await import('./types');
+  const { GameEngine } = await import('./engine');
+
+  assert.ok(WEATHERS.fog.flakMult < WEATHERS.clear.flakMult, 'Fog must weaken AA flak');
+
+  const eng = new GameEngine();
+  eng.startMultiplayerMatch({
+    roomCode: 'AB12',
+    mapId: 'river',
+    difficulty: 'normal',
+    seed: 12345,
+    mySlot: 1,
+    players: [
+      { slot: 1, name: 'آریا', heroId: 'iron' },
+      { slot: 2, name: 'سهراب', heroId: 'economist' },
+    ],
+    serverMode: true,
+  });
+
+  // Human slots must include 1 & 2, excluding AI bots 3 & 4
+  assert.equal(eng.isMultiplayer, true);
+  assert.equal(eng.humanSlots.has(1), true);
+  assert.equal(eng.humanSlots.has(2), true);
+  assert.equal(eng.humanSlots.has(3), false);
+  assert.equal(eng.factionNames[2], 'سهراب');
+  assert.equal(eng.factionHeroes[2], 'economist');
+
+  // Weather cycling
+  const prevWeather = eng.weather;
+  eng.cycleWeather();
+  assert.notEqual(eng.weather, prevWeather, 'cycleWeather must advance weather state');
+
+  // World event: supplyStorm spawns 2 supply crates immediately
+  eng.supplyCrates = [];
+  eng.triggerWorldEvent('supplyStorm');
+  assert.equal(eng.activeEvent?.kind, 'supplyStorm');
+  assert.equal(eng.supplyCrates.length, 2, 'supplyStorm must spawn 2 supply crates');
+
+  // World event: goldRush boosts goldPerSec cleanly
+  eng.triggerWorldEvent('goldRush');
+  eng.step(0.05);
+  assert.equal(eng.activeEvent?.kind, 'goldRush');
+
+  // Map pings clamp to valid bounds & decay cleanly
+  eng.addPing(1, 20, 20, 'حمله');
+  assert.equal(eng.pings.length, 1);
+  assert.equal(eng.pings[0].label, 'حمله');
+  eng.addPing(1, 999, -5, 'invalid');
+  assert.equal(eng.pings.length, 1, 'Out-of-bounds ping must be rejected');
+
+  // Authoritative sync payload -> client mirror
+  const targetTile = eng.tiles.find((t) => t.owner === 0 && t.terrain === 'grass' && t.building === null)!;
+  targetTile.owner = 2;
+  targetTile.building = 'city';
+  eng.factions[2].gold = 777;
+
+  const fullSync = eng.buildSyncPayload(1, true);
+  assert.ok(fullSync.fullTiles && fullSync.fullTiles.length > 0);
+
+  const client = new GameEngine();
+  client.startMultiplayerMatch({
+    roomCode: 'AB12',
+    mapId: 'river',
+    difficulty: 'normal',
+    seed: 12345,
+    mySlot: 2,
+    players: [
+      { slot: 1, name: 'آریا', heroId: 'iron' },
+      { slot: 2, name: 'سهراب', heroId: 'economist' },
+    ],
+  });
+  client.applySyncPayload(fullSync);
+
+  const clientTile = client.tiles[targetTile.y * 96 + targetTile.x];
+  assert.equal(clientTile.owner, 2);
+  assert.equal(clientTile.building, 'city');
+  assert.equal(client.factions[2].gold, 777);
+  assert.equal(client.weather, eng.weather);
+  assert.equal(client.activeEvent?.kind, 'goldRush');
+  assert.equal(client.getSnapshot().localFactionId, 2);
+  assert.equal(client.getSnapshot().player.id, 2, 'Snapshot player must match localFactionId');
+
+  // Delta sync captures subsequent tile change without sending fullTiles
+  targetTile.owner = 1;
+  const deltaSync = eng.buildSyncPayload(2, false);
+  assert.equal(deltaSync.fullTiles, undefined);
+  assert.ok(deltaSync.changedTiles && deltaSync.changedTiles.length >= 1);
+  client.applySyncPayload(deltaSync);
+  assert.equal(clientTile.owner, 1);
+});
+
+test('dispatchTroops supports air paratroopers, tank land paths, and ship coastal landings anywhere on map', async () => {
+  const { findLandPath } = await import('./rules');
+  const { GameEngine } = await import('./engine');
+
+  const eng = new GameEngine();
+  eng.startGame('islands', 'normal', 'iron');
+  eng.factions[1].troops = 300;
+  eng.factions[1].gold = 250;
+
+  // Pick a friendly interior tile and a remote enemy/neutral tile on another island
+  const ownTile = eng.tiles.find((t) => t.owner === 1 && t.terrain !== 'water')!;
+  const remoteTile = eng.tiles.find(
+    (t) =>
+      t.terrain !== 'water' &&
+      t.owner === 0 &&
+      Math.hypot(t.x - ownTile.x, t.y - ownTile.y) > 25 &&
+      findLandPath(eng.tiles, ownTile.x, ownTile.y, t.x, t.y) === null
+  );
+
+  // Air dispatch works to ANY non-water tile, even across oceans & mountains!
+  const airTarget = remoteTile ?? eng.tiles.find((t) => t.terrain !== 'water' && t.owner === 0)!;
+  const preGold = eng.factions[1].gold;
+  const preTroops = eng.factions[1].troops;
+  assert.equal(eng.dispatchTroops(1, airTarget.x, airTarget.y, 0.25, 'air'), true);
+  assert.ok(eng.factions[1].gold < preGold, 'Air dispatch charges gold');
+  assert.ok(eng.factions[1].troops < preTroops, 'Air dispatch deducts troops');
+
+  const plane = eng.units.find((u) => u.deployMode === 'air')!;
+  assert.ok(plane, 'Air transport plane must spawn');
+  // Reject water target for air drop
+  const waterTile = eng.tiles.find((t) => t.terrain === 'water')!;
+  assert.equal(eng.dispatchTroops(1, waterTile.x, waterTile.y, 0.2, 'air'), false);
+
+  // Advance plane to arrival -> drops 3 paratroopers
+  plane.progress = 1.05;
+  eng.step(0.05);
+  const paras = eng.units.filter((u) => u.isParatrooper);
+  assert.equal(paras.length, 3, 'Arriving air transport must drop 3 paratroopers');
+  // Land paratroopers -> establishes foothold attack AND actually conquers remote neutral tile + neighbors!
+  const beforeAirTiles = eng.tiles.filter((t) => t.owner === 1).length;
+  for (const p of paras) p.dropAltitude = 0.01;
+  eng.step(0.05);
+  assert.ok(
+    eng.attacks.some((a) => a.attacker === 1 && a.targetX === airTarget.x && a.targetY === airTarget.y),
+    'Paratrooper landing on neutral/enemy land must start an attack wave'
+  );
+  for (let s = 0; s < 12; s++) eng.step(0.05);
+  assert.equal(airTarget.owner, 1, 'Air paratroopers MUST capture the remote landing tile');
+  assert.ok(
+    eng.tiles.filter((t) => t.owner === 1).length > beforeAirTiles + 1,
+    'Air paratroopers MUST expand outward from the landing foothold'
+  );
+
+  // Air drop onto remote ENEMY tile must also capture enemy territory!
+  const enemyTile = eng.tiles.find((t) => t.owner === 2 && t.terrain === 'grass' && t.building === null)!;
+  eng.factions[1].troops = 500;
+  eng.factions[1].gold = 200;
+  eng.factions[2].troops = 80;
+  assert.equal(eng.dispatchTroops(1, enemyTile.x, enemyTile.y, 0.3, 'air'), true);
+  const p2 = eng.units.find((u) => u.deployMode === 'air')!;
+  p2.progress = 1.05;
+  eng.step(0.05);
+  for (const p of eng.units.filter((u) => u.isParatrooper)) p.dropAltitude = 0.01;
+  for (let s = 0; s < 14; s++) eng.step(0.05);
+  assert.equal(enemyTile.owner, 1, 'Air paratroopers MUST capture remote enemy tile');
+
+  // Tank dispatch strictly stays on land tiles, reinforces friendly tiles, AND captures remote empty tiles!
+  eng.startGame('continent', 'normal', 'iron');
+  eng.factions[1].troops = 300;
+  eng.factions[1].gold = 100;
+  const ownTarget = eng.tiles.find((t) => t.owner === 1 && t.terrain !== 'water' && t.building === null)!;
+  const tPreGold = eng.factions[1].gold;
+  assert.equal(eng.dispatchTroops(1, ownTarget.x, ownTarget.y, 0.2, 'tank'), true);
+  assert.equal(eng.factions[1].gold, tPreGold, 'Tank dispatch must cost 0 gold');
+  const tankUnit = eng.units.find((u) => u.deployMode === 'tank')!;
+  assert.ok(tankUnit && tankUnit.path && tankUnit.path.every((wp) => {
+    const ti = Math.floor(wp.y) * 96 + Math.floor(wp.x);
+    return eng.tiles[ti].terrain !== 'water';
+  }), 'Tank path must stay strictly on land tiles');
+
+  // Arrive at own tile -> reinforces garrison!
+  tankUnit.pathIndex = tankUnit.path!.length - 1;
+  tankUnit.x = tankUnit.path![tankUnit.path!.length - 1].x;
+  tankUnit.y = tankUnit.path![tankUnit.path!.length - 1].y;
+  eng.step(0.05);
+  assert.ok(ownTarget.garrisonTroops > 0, 'Friendly tank reinforcement must station garrison troops');
+
+  // Tank dispatch onto a non-adjacent neutral land tile must conquer it!
+  const distantNeutral = eng.tiles.find(
+    (t) =>
+      t.owner === 0 &&
+      t.terrain === 'grass' &&
+      Math.hypot(t.x - ownTarget.x, t.y - ownTarget.y) > 8 &&
+      findLandPath(eng.tiles, ownTarget.x, ownTarget.y, t.x, t.y) !== null
+  )!;
+  eng.factions[1].troops = 300;
+  assert.equal(eng.dispatchTroops(1, distantNeutral.x, distantNeutral.y, 0.3, 'tank'), true);
+  const t2 = eng.units.find((u) => u.deployMode === 'tank')!;
+  t2.pathIndex = t2.path!.length - 1;
+  t2.x = t2.path![t2.path!.length - 1].x;
+  t2.y = t2.path![t2.path!.length - 1].y;
+  for (let s = 0; s < 12; s++) eng.step(0.05);
+  assert.equal(distantNeutral.owner, 1, 'Tank dispatch MUST capture remote neutral tile on arrival');
+
+  // Ship dispatch is free when faction owns a port
+  eng.factions[1].ports = 1;
+  assert.equal(eng.getDeployCost(1, 'ship'), 0, 'Ship dispatch must be free with a port');
+});
+
+test('defense turrets project aura, fire active artillery at units and waves, and stop when EMPd; bots use distinct heroes and full toolkit', async () => {
+  const { computeDefenseAuraBonus } = await import('./rules');
+  const { GameEngine } = await import('./engine');
+
+  const eng = new GameEngine();
+  eng.openHeroSelect();
+  for (const hid of ['economist', 'admiral', 'striker', 'iron'] as const) {
+    eng.selectHero(hid);
+    assert.equal(eng.getSnapshot().heroId, hid, `selectHero('${hid}') must update snapshot.heroId`);
+  }
+  eng.selectHero('striker');
+  eng.startGame('river', 'normal');
+  assert.equal(eng.getSnapshot().heroId, 'striker', 'startGame after selectHero must preserve selected commander');
+
+  eng.startGame('river', 'normal', 'iron');
+
+  // Distinct bot commanders assigned automatically
+  assert.equal(eng.factionHeroes[2], 'economist');
+  assert.equal(eng.factionHeroes[3], 'striker');
+  assert.equal(eng.factionHeroes[4], 'admiral');
+
+  // Bots can unlock tech, deploy garrison, and trigger hero abilities
+  eng.factions[2].gold = 600;
+  eng.factions[2].troops = 300;
+  assert.equal(eng.unlockTech('artillery', 2), true, 'Bot faction must be able to unlock artillery tech');
+  assert.equal(eng.factionTechs[2].has('artillery'), true);
+  assert.equal(eng.unlockedTechs.has('artillery'), false, 'Bot tech must stay isolated from player techs');
+  const botTile = eng.tiles.find((t) => t.owner === 2 && t.terrain === 'grass' && t.building === null)!;
+  assert.equal(eng.deployGarrison(2, botTile.x, botTile.y, 0.2), true, 'Bot faction must be able to deploy garrisons');
+  assert.ok(botTile.garrisonTroops > 0);
+  assert.equal(eng.triggerHeroAbilityFor(2), true, 'Bot faction must be able to trigger hero ability');
+  assert.ok(eng.factionCooldowns[2] > 0);
+
+  // Defense turret aura bonus: +0.45 when active within 2.2 tiles, 0 when EMP'd
+  const defTile = eng.tiles.find(
+    (t) =>
+      t.owner === 1 &&
+      t.terrain === 'grass' &&
+      t.building === null &&
+      eng.tiles.some((n) => n.owner === 1 && n.terrain === 'grass' && n !== t && Math.hypot(n.x - t.x, n.y - t.y) <= 1.5)
+  )!;
+  const nearTile = eng.tiles.find(
+    (n) => n.owner === 1 && n.terrain === 'grass' && n !== defTile && Math.hypot(n.x - defTile.x, n.y - defTile.y) <= 1.5
+  )!;
+  // Remove any pre-existing defense turrets so this test isolates defTile
+  for (const t of eng.tiles) if (t.building === 'defense') t.building = null;
+  defTile.building = 'defense';
+  defTile.empTimer = 0;
+
+  assert.equal(computeDefenseAuraBonus(eng.tiles, nearTile.x, nearTile.y, 1), 0.45, 'Active defense turret must grant +0.45 neighbor aura');
+  defTile.empTimer = 8;
+  assert.equal(computeDefenseAuraBonus(eng.tiles, nearTile.x, nearTile.y, 1), 0, 'EMP-disabled defense turret must grant 0 aura');
+
+  // Active defense artillery fires at nearby enemy attack waves AND enemy transport units
+  defTile.empTimer = 0;
+  eng.flakTracers = [];
+  eng.attacks.push({
+    id: 7777,
+    attacker: 2,
+    defender: 1,
+    troops: 60,
+    initialTroops: 60,
+    frontier: [nearTile.y * 96 + nearTile.x],
+    isNaval: false,
+    originX: defTile.x + 3,
+    originY: defTile.y,
+    targetX: defTile.x + 2,
+    targetY: defTile.y,
+    accum: 0,
+    tickInterval: 10,
+  });
+  for (let i = 0; i < 20; i++) eng.step(0.05);
+  const shelledWave = eng.attacks.find((a) => a.id === 7777);
+  assert.ok(shelledWave && shelledWave.troops < 60, 'Active defense turret must shell nearby enemy attack wave');
+  assert.ok(eng.flakTracers.length > 0, 'Active defense turret must emit artillery tracer');
+
+  // Active defense artillery also damages nearby enemy paratrooper/transport units
+  eng.flakTracers = [];
+  const enemyUnit = {
+    id: 8888,
+    owner: 2 as const,
+    kind: 'soldier' as const,
+    x: defTile.x + 2.5,
+    y: defTile.y + 0.5,
+    startX: defTile.x + 2.5,
+    startY: defTile.y + 0.5,
+    targetX: defTile.x + 0.5,
+    targetY: defTile.y + 0.5,
+    progress: 0.5,
+    speed: 0.05,
+    facingLeft: true,
+    payloadTroops: 30,
+    isParatrooper: true,
+    dropAltitude: 1.5,
+  };
+  eng.units.push(enemyUnit);
+  for (let i = 0; i < 20; i++) eng.step(0.05);
+  assert.ok(enemyUnit.payloadTroops < 30, 'Active defense turret must shell nearby enemy unit');
+
+  // EMP stops artillery shelling too
+  eng.units = eng.units.filter((u) => u.id !== 8888);
+  eng.flakTracers = [];
+  defTile.empTimer = 10;
+  const waveBefore = shelledWave.troops;
+  for (let i = 0; i < 22; i++) eng.step(0.05);
+  assert.equal(shelledWave.troops, waveBefore, 'EMP-disabled defense turret must not shell enemy wave');
+  assert.equal(eng.flakTracers.length, 0, 'EMP-disabled defense turret must emit no tracers');
+});
+
+
+

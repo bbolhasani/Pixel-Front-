@@ -1,0 +1,6 @@
+{
+  "name": "نبرد باز",
+  "description": "بازی استراتژیک و تسخیر قلمرو بلادرنگ با گرافیک پیکسل‌آرت، نبرد با ربات‌های هوشمند، اقتصاد، نیروی دریایی، اتحاد و موشک.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

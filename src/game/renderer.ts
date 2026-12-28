@@ -1,0 +1,1326 @@
+import { GameEngine } from './engine';
+import { inBounds, tileIndex } from './mapGen';
+import {
+  canBuildOnTile,
+  computeCaptureCost,
+  findBestLandLaunchTile,
+  findLaunchCoastTile,
+} from './rules';
+import { SpriteAtlas } from './sprites';
+import {
+  BOMBS,
+  BuildingType,
+  DEPLOY_MODES,
+  FACTIONS,
+  MAP_HEIGHT,
+  MAP_WIDTH,
+  PLAYABLE_FACTIONS,
+} from './types';
+
+export class GameRenderer {
+  private canvas: HTMLCanvasElement;
+  private ctx: CanvasRenderingContext2D;
+  private minimapCanvas: HTMLCanvasElement | null = null;
+  private engine: GameEngine;
+  private atlas: SpriteAtlas | null = null;
+
+  public tileSize = 18;
+  public camX = 0; // world offset in CSS pixels
+  public camY = 0;
+  public viewW = 1280;
+  public viewH = 720;
+  private dpr = 1;
+  private animTime = 0;
+  private minimapBuf: HTMLCanvasElement | null = null;
+  private minimapAccum = 1.0;
+  private waterDepth: Uint8Array = new Uint8Array(MAP_WIDTH * MAP_HEIGHT);
+  private cachedTilesRef: unknown = null;
+  private cachedLandCount = -1;
+
+  private ensureTerrainCache() {
+    const tiles = this.engine.tiles;
+    if (
+      tiles.length !== MAP_WIDTH * MAP_HEIGHT ||
+      (this.cachedTilesRef === tiles && this.cachedLandCount === this.engine.totalLandTiles)
+    ) {
+      return;
+    }
+    this.cachedTilesRef = tiles;
+    this.cachedLandCount = this.engine.totalLandTiles;
+
+    // Fast BFS computing water depth (distance in tiles from nearest land) for rich bathymetry!
+    const total = MAP_WIDTH * MAP_HEIGHT;
+    const dist = this.waterDepth;
+    dist.fill(255);
+    const queue = new Int32Array(total);
+    let head = 0;
+    let tail = 0;
+    for (let i = 0; i < total; i++) {
+      if (tiles[i].terrain !== 'water') {
+        dist[i] = 0;
+        queue[tail++] = i;
+      }
+    }
+    while (head < tail) {
+      const cur = queue[head++];
+      const d = dist[cur];
+      if (d >= 5) continue;
+      const cx = cur % MAP_WIDTH;
+      const cy = (cur - cx) / MAP_WIDTH;
+      if (cx > 0 && dist[cur - 1] > d + 1) { dist[cur - 1] = d + 1; queue[tail++] = cur - 1; }
+      if (cx < MAP_WIDTH - 1 && dist[cur + 1] > d + 1) { dist[cur + 1] = d + 1; queue[tail++] = cur + 1; }
+      if (cy > 0 && dist[cur - MAP_WIDTH] > d + 1) { dist[cur - MAP_WIDTH] = d + 1; queue[tail++] = cur - MAP_WIDTH; }
+      if (cy < MAP_HEIGHT - 1 && dist[cur + MAP_WIDTH] > d + 1) { dist[cur + MAP_WIDTH] = d + 1; queue[tail++] = cur + MAP_WIDTH; }
+    }
+  }
+
+  constructor(canvas: HTMLCanvasElement, engine: GameEngine) {
+    this.canvas = canvas;
+    this.ctx = canvas.getContext('2d')!;
+    this.engine = engine;
+    this.resize(canvas.clientWidth || 1280, canvas.clientHeight || 720);
+    this.fitMapToView();
+  }
+
+  public setAtlas(atlas: SpriteAtlas) {
+    this.atlas = atlas;
+  }
+
+  public setMinimapCanvas(canvas: HTMLCanvasElement | null) {
+    this.minimapCanvas = canvas;
+  }
+
+  public resize(width: number, height: number) {
+    if (width <= 0 || height <= 0) return;
+    this.viewW = width;
+    this.viewH = height;
+    this.dpr = Math.min(window.devicePixelRatio || 1, 2);
+    this.canvas.width = Math.round(width * this.dpr);
+    this.canvas.height = Math.round(height * this.dpr);
+    this.ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
+    this.ctx.imageSmoothingEnabled = false;
+  }
+
+  public fitMapToView() {
+    // Full-screen cover scaling so the huge 96x56 map fills 100% of the viewport edge-to-edge!
+    const coverScale = Math.max(this.viewW / MAP_WIDTH, this.viewH / MAP_HEIGHT);
+    this.tileSize = Math.max(10, Math.ceil(coverScale));
+    const worldW = MAP_WIDTH * this.tileSize;
+    const worldH = MAP_HEIGHT * this.tileSize;
+    this.camX = Math.round((this.viewW - worldW) / 2);
+    this.camY = Math.round((this.viewH - worldH) / 2);
+    this.clampCamera();
+  }
+
+  public centerOnTile(tx: number, ty: number) {
+    this.camX = Math.round(this.viewW / 2 - (tx + 0.5) * this.tileSize);
+    this.camY = Math.round(this.viewH / 2 - (ty + 0.5) * this.tileSize);
+    this.clampCamera();
+  }
+
+  public zoomBy(factor: number, anchorScreenX: number, anchorScreenY: number) {
+    const oldSize = this.tileSize;
+    const minTile = Math.ceil(Math.max(this.viewW / MAP_WIDTH, this.viewH / MAP_HEIGHT));
+    const nextSize = Math.max(minTile, Math.min(54, Math.round(oldSize * factor)));
+    if (nextSize === oldSize) return;
+    const wx = (anchorScreenX - this.camX) / oldSize;
+    const wy = (anchorScreenY - this.camY) / oldSize;
+    this.tileSize = nextSize;
+    this.camX = anchorScreenX - wx * nextSize;
+    this.camY = anchorScreenY - wy * nextSize;
+    this.clampCamera();
+  }
+
+  public panBy(dxPx: number, dyPx: number) {
+    this.camX += dxPx;
+    this.camY += dyPx;
+    this.clampCamera();
+  }
+
+  private clampCamera() {
+    const worldW = MAP_WIDTH * this.tileSize;
+    const worldH = MAP_HEIGHT * this.tileSize;
+    if (worldW <= this.viewW) {
+      this.camX = Math.round((this.viewW - worldW) / 2);
+    } else {
+      this.camX = Math.min(0, Math.max(this.viewW - worldW, this.camX));
+    }
+    if (worldH <= this.viewH) {
+      this.camY = Math.round((this.viewH - worldH) / 2);
+    } else {
+      this.camY = Math.min(0, Math.max(this.viewH - worldH, this.camY));
+    }
+  }
+
+  public screenToTile(clientX: number, clientY: number): { x: number; y: number } | null {
+    const rect = this.canvas.getBoundingClientRect();
+    const sx = clientX - rect.left;
+    const sy = clientY - rect.top;
+    const tx = Math.floor((sx - this.camX) / this.tileSize);
+    const ty = Math.floor((sy - this.camY) / this.tileSize);
+    if (!inBounds(tx, ty)) return null;
+    return { x: tx, y: ty };
+  }
+
+  public render(dt: number) {
+    this.animTime += dt;
+    const ctx = this.ctx;
+    ctx.imageSmoothingEnabled = false;
+
+    // Deep ocean backdrop matching sprite sheet water tones
+    ctx.fillStyle = '#206896';
+    ctx.fillRect(0, 0, this.viewW, this.viewH);
+
+    // Apply decaying trauma*trauma camera shake
+    const shakeMag = this.engine.trauma * this.engine.trauma * 12;
+    const shakeX = shakeMag > 0.2 ? (Math.random() - 0.5) * 2 * shakeMag : 0;
+    const shakeY = shakeMag > 0.2 ? (Math.random() - 0.5) * 2 * shakeMag : 0;
+
+    ctx.save();
+    ctx.translate(Math.round(this.camX + shakeX), Math.round(this.camY + shakeY));
+
+    const ts = this.tileSize;
+    const tiles = this.engine.tiles;
+    const atlas = this.atlas;
+    const flagFrame = Math.floor(this.animTime * 3.5) % 2;
+
+    // Frustum culling bounds so huge 96x56 map renders at smooth 60 FPS!
+    const startX = Math.max(0, Math.floor(-this.camX / ts) - 1);
+    const startY = Math.max(0, Math.floor(-this.camY / ts) - 1);
+    const endX = Math.min(MAP_WIDTH - 1, Math.ceil((this.viewW - this.camX) / ts) + 1);
+    const endY = Math.min(MAP_HEIGHT - 1, Math.ceil((this.viewH - this.camY) / ts) + 1);
+
+    this.ensureTerrainCache();
+    const waterDepth = this.waterDepth;
+
+    // Pass 1: Terrain tiles (bathymetric oceans, beaches, 2.5D cliff edges, biomes, micro-decor, roads, bridges)
+    for (let y = startY; y <= endY; y++) {
+      for (let x = startX; x <= endX; x++) {
+        const tIdx = tileIndex(x, y);
+        const t = tiles[tIdx];
+        const px = x * ts;
+        const py = y * ts;
+
+        if (t.terrain === 'water') {
+          const depth = waterDepth[tIdx];
+          if (atlas) {
+            ctx.drawImage(atlas.water, px, py, ts, ts);
+          } else {
+            ctx.fillStyle = '#4fbce6';
+            ctx.fillRect(px, py, ts, ts);
+          }
+          // 3-tier ocean bathymetry shading so islands, rivers & lagoons pop!
+          if (depth === 1) {
+            ctx.fillStyle = 'rgba(130, 240, 255, 0.24)';
+            ctx.fillRect(px, py, ts, ts);
+          } else if (depth === 2) {
+            ctx.fillStyle = 'rgba(14, 72, 118, 0.16)';
+            ctx.fillRect(px, py, ts, ts);
+          } else if (depth === 3) {
+            ctx.fillStyle = 'rgba(10, 48, 86, 0.34)';
+            ctx.fillRect(px, py, ts, ts);
+          } else if (depth >= 4) {
+            ctx.fillStyle = 'rgba(7, 32, 62, 0.50)';
+            ctx.fillRect(px, py, ts, ts);
+          }
+
+          // Animated ocean sparkle / current crests
+          const shimmerPhase = (x * 7 + y * 13 + Math.floor(this.animTime * 1.9)) % 11;
+          if (shimmerPhase === 0) {
+            ctx.fillStyle = depth >= 3 ? 'rgba(180, 226, 255, 0.28)' : 'rgba(255, 255, 255, 0.42)';
+            ctx.fillRect(
+              px + Math.round(ts * 0.16),
+              py + Math.round(ts * 0.46),
+              Math.round(ts * 0.48),
+              Math.max(1, Math.round(ts * 0.08))
+            );
+          }
+
+          // Animated shallow foam + sandy beach shoreline + earthy cliff drop-shadow on southern coasts!
+          const nLand = y > 0 && tiles[tileIndex(x, y - 1)].terrain !== 'water';
+          const sLand = y < MAP_HEIGHT - 1 && tiles[tileIndex(x, y + 1)].terrain !== 'water';
+          const wLand = x > 0 && tiles[tileIndex(x - 1, y)].terrain !== 'water';
+          const eLand = x < MAP_WIDTH - 1 && tiles[tileIndex(x + 1, y)].terrain !== 'water';
+          const lip = Math.max(2, Math.round(ts * 0.16));
+          if (nLand || sLand || wLand || eLand) {
+            const waveShift = Math.round((0.5 + 0.5 * Math.sin(this.animTime * 2.6 + x * 0.8 + y * 0.6)) * 2.4);
+            ctx.fillStyle = 'rgba(226, 250, 255, 0.54)';
+            const foam = lip + 1 + waveShift;
+            if (nLand) ctx.fillRect(px, py, ts, foam);
+            if (sLand) ctx.fillRect(px, py + ts - foam, ts, foam);
+            if (wLand) ctx.fillRect(px, py, foam, ts);
+            if (eLand) ctx.fillRect(px + ts - foam, py, foam, ts);
+            ctx.fillStyle = '#e0c28a';
+            if (nLand) ctx.fillRect(px, py, ts, lip);
+            if (sLand) ctx.fillRect(px, py + ts - lip, ts, lip);
+            if (wLand) ctx.fillRect(px, py, lip, ts);
+            if (eLand) ctx.fillRect(px + ts - lip, py, lip, ts);
+            // Crisp 2.5D tabletop cliff face where land overhangs water to the north
+            if (nLand) {
+              ctx.fillStyle = '#6f593b';
+              ctx.fillRect(px, py, ts, Math.max(2, Math.round(ts * 0.18)));
+              ctx.fillStyle = 'rgba(24, 38, 52, 0.35)';
+              ctx.fillRect(px, py + Math.max(2, Math.round(ts * 0.18)), ts, 2);
+            }
+          }
+          continue;
+        }
+
+        // Land tile base grass
+        if (atlas) {
+          ctx.drawImage(atlas.grass[t.grassVariant], px, py, ts, ts);
+        } else {
+          ctx.fillStyle = '#7cb363';
+          ctx.fillRect(px, py, ts, ts);
+        }
+
+        // Subtle regional biome tinting on neutral land for lush geographic storytelling
+        if (t.owner === 0) {
+          const lat = y / (MAP_HEIGHT - 1);
+          if (lat < 0.24) {
+            // Crisp cool northern highlands
+            ctx.fillStyle = 'rgba(120, 165, 175, 0.12)';
+          } else if (lat > 0.76) {
+            // Warm sunlit southern savannah/meadow
+            ctx.fillStyle = 'rgba(186, 152, 76, 0.14)';
+          } else {
+            ctx.fillStyle = 'rgba(130, 122, 68, 0.10)';
+          }
+          ctx.fillRect(px, py, ts, ts);
+
+          // Soft sandy beach rim directly on coastal land edges
+          const sWater = y < MAP_HEIGHT - 1 && tiles[tileIndex(x, y + 1)].terrain === 'water';
+          const nWater = y > 0 && tiles[tileIndex(x, y - 1)].terrain === 'water';
+          const wWater = x > 0 && tiles[tileIndex(x - 1, y)].terrain === 'water';
+          const eWater = x < MAP_WIDTH - 1 && tiles[tileIndex(x + 1, y)].terrain === 'water';
+          if (sWater || nWater || wWater || eWater) {
+            const bRim = Math.max(1, Math.round(ts * 0.12));
+            ctx.fillStyle = 'rgba(232, 204, 144, 0.45)';
+            if (nWater) ctx.fillRect(px, py, ts, bRim);
+            if (sWater) ctx.fillRect(px, py + ts - bRim, ts, bRim);
+            if (wWater) ctx.fillRect(px, py, bRim, ts);
+            if (eWater) ctx.fillRect(px + ts - bRim, py, bRim, ts);
+          }
+        }
+
+        // Subtle rich micro-details on neutral open land
+        if (t.owner === 0 && t.building === null && !t.road && !t.bridge && t.terrain === 'grass' && t.decor > 0 && ts >= 14) {
+          if (t.decor === 1) {
+            ctx.fillStyle = (x + y) % 2 === 0 ? '#fef08a' : '#fed7aa';
+            ctx.fillRect(px + Math.round(ts * 0.28), py + Math.round(ts * 0.34), 2, 2);
+            ctx.fillRect(px + Math.round(ts * 0.62), py + Math.round(ts * 0.62), 2, 2);
+          } else if (t.decor === 2) {
+            ctx.fillStyle = '#64748b';
+            ctx.fillRect(px + Math.round(ts * 0.3), py + Math.round(ts * 0.58), 3, 2);
+            ctx.fillStyle = '#94a3b8';
+            ctx.fillRect(px + Math.round(ts * 0.3), py + Math.round(ts * 0.55), 2, 1);
+          } else if (t.decor === 3) {
+            ctx.fillStyle = '#4f7d3a';
+            ctx.fillRect(px + Math.round(ts * 0.5), py + Math.round(ts * 0.42), 2, 3);
+            ctx.fillRect(px + Math.round(ts * 0.56), py + Math.round(ts * 0.45), 2, 2);
+          } else {
+            ctx.fillStyle = 'rgba(222, 228, 154, 0.19)';
+            ctx.fillRect(px + 2, py + 2, ts - 4, ts - 4);
+          }
+        }
+
+        // Oriented roads & timber/stone bridges
+        if (t.bridge) {
+          const bU = y > 0 && (tiles[tileIndex(x, y - 1)].road || tiles[tileIndex(x, y - 1)].bridge);
+          const bD = y < MAP_HEIGHT - 1 && (tiles[tileIndex(x, y + 1)].road || tiles[tileIndex(x, y + 1)].bridge);
+          if (bU || bD) {
+            if (atlas) ctx.drawImage(atlas.bridgeV, px, py, ts, ts);
+            else {
+              ctx.fillStyle = '#92714d';
+              ctx.fillRect(px + 2, py, ts - 4, ts);
+            }
+          } else {
+            // Crisp horizontal road bridge with steel/stone guardrails and support piers
+            ctx.fillStyle = '#475569';
+            ctx.fillRect(px, py + Math.round(ts * 0.12), ts, Math.round(ts * 0.76));
+            ctx.fillStyle = '#8b9bb4';
+            ctx.fillRect(px, py + Math.round(ts * 0.1), ts, Math.max(2, Math.round(ts * 0.1)));
+            ctx.fillRect(px, py + Math.round(ts * 0.8), ts, Math.max(2, Math.round(ts * 0.1)));
+            ctx.fillStyle = '#e2e8f0';
+            ctx.fillRect(px + Math.round(ts * 0.25), py + Math.round(ts * 0.48), Math.round(ts * 0.5), Math.max(1, Math.round(ts * 0.08)));
+          }
+        } else if (t.road && atlas) {
+          const rL = x > 0 && tiles[tileIndex(x - 1, y)].road;
+          const rR = x < MAP_WIDTH - 1 && tiles[tileIndex(x + 1, y)].road;
+          const rU = y > 0 && tiles[tileIndex(x, y - 1)].road;
+          const rD = y < MAP_HEIGHT - 1 && tiles[tileIndex(x, y + 1)].road;
+          if ((rL || rR) && (rU || rD)) {
+            ctx.drawImage(atlas.roadCross, px, py, ts, ts);
+          } else if (rU || rD) {
+            ctx.drawImage(atlas.roadV, px, py, ts, ts);
+          } else {
+            ctx.drawImage(atlas.roadH, px, py, ts, ts);
+          }
+        }
+
+        // Faction territory tint overlay
+        if (t.owner !== 0) {
+          ctx.fillStyle = FACTIONS[t.owner].overlayRgba;
+          ctx.fillRect(px, py, ts, ts);
+          // Subtle diagonal cartographic hatching on Emerald (faction 2) so it stands out unmistakably on green grass!
+          if (t.owner === 2 && ts >= 12) {
+            ctx.fillStyle = 'rgba(0, 75, 58, 0.24)';
+            ctx.fillRect(px, py, ts, 2);
+            ctx.fillRect(px, py + Math.floor(ts * 0.5), ts, 1);
+          }
+        }
+
+        // Scorched missile crater
+        if (t.craterTimer > 0) {
+          ctx.fillStyle = `rgba(38, 22, 29, ${Math.min(0.68, t.craterTimer * 0.06)})`;
+          ctx.fillRect(px + 1, py + 1, ts - 2, ts - 2);
+        }
+
+        // Burning napalm flames overlay
+        if (t.fireTimer > 0) {
+          const fl = 0.4 + 0.3 * Math.sin(this.animTime * 14 + x * 3 + y * 5);
+          ctx.fillStyle = `rgba(239, 68, 68, ${fl * 0.65})`;
+          ctx.fillRect(px, py, ts, ts);
+          ctx.fillStyle = '#fde047';
+          const fw = Math.max(2, Math.round(ts * 0.25));
+          const fh = Math.max(3, Math.round(ts * (0.3 + fl * 0.3)));
+          ctx.fillRect(px + Math.round(ts * 0.2), py + ts - fh - 1, fw, fh);
+          ctx.fillRect(px + Math.round(ts * 0.56), py + ts - fh, fw, Math.max(2, fh - 2));
+        }
+
+        // EMP disabled electric cyan shimmer
+        if (t.empTimer > 0) {
+          const ep = 0.35 + 0.35 * Math.sin(this.animTime * 10 + x + y);
+          ctx.fillStyle = `rgba(56, 189, 248, ${ep * 0.42})`;
+          ctx.fillRect(px, py, ts, ts);
+          ctx.strokeStyle = `rgba(125, 211, 252, ${ep * 0.8})`;
+          ctx.lineWidth = 1;
+          ctx.strokeRect(px + 1, py + 1, ts - 2, ts - 2);
+        }
+
+        // Capture/build highlight flash
+        if (t.captureFlash > 0) {
+          ctx.fillStyle = `rgba(255, 255, 255, ${t.captureFlash * 0.55})`;
+          ctx.fillRect(px, py, ts, ts);
+        }
+      }
+    }
+
+    // Pass 2: Crisp double-rim cartographic faction territory border outlines
+    const bw = Math.max(2, Math.round(ts * 0.14));
+    const obw = bw + 1;
+    for (let y = startY; y <= endY; y++) {
+      for (let x = startX; x <= endX; x++) {
+        const t = tiles[tileIndex(x, y)];
+        if (t.owner === 0 || t.terrain === 'water') continue;
+        const px = x * ts;
+        const py = y * ts;
+        const topEdge = y === 0 || tiles[tileIndex(x, y - 1)].owner !== t.owner;
+        const botEdge = y === MAP_HEIGHT - 1 || tiles[tileIndex(x, y + 1)].owner !== t.owner;
+        const lftEdge = x === 0 || tiles[tileIndex(x - 1, y)].owner !== t.owner;
+        const rgtEdge = x === MAP_WIDTH - 1 || tiles[tileIndex(x + 1, y)].owner !== t.owner;
+
+        if (!topEdge && !botEdge && !lftEdge && !rgtEdge) continue;
+
+        // Dark outer rim for crisp contrast against terrain
+        ctx.fillStyle = t.owner === 2 ? '#052e22' : '#26161d';
+        if (topEdge) ctx.fillRect(px, py, ts, obw);
+        if (botEdge) ctx.fillRect(px, py + ts - obw, ts, obw);
+        if (lftEdge) ctx.fillRect(px, py, obw, ts);
+        if (rgtEdge) ctx.fillRect(px + ts - obw, py, obw, ts);
+
+        // Bright inner faction stripe
+        ctx.fillStyle = FACTIONS[t.owner].borderHex;
+        if (topEdge) ctx.fillRect(px, py, ts, bw);
+        if (botEdge) ctx.fillRect(px, py + ts - bw, ts, bw);
+        if (lftEdge) ctx.fillRect(px, py, bw, ts);
+        if (rgtEdge) ctx.fillRect(px + ts - bw, py, bw, ts);
+      }
+    }
+
+    // Pass 3: Terrain props (trees, mountains) & Buildings + waving HQ flags + Stationed Border Garrisons
+    for (let y = startY; y <= endY; y++) {
+      for (let x = startX; x <= endX; x++) {
+        const t = tiles[tileIndex(x, y)];
+        if (t.terrain === 'water') continue;
+        const px = x * ts;
+        const py = y * ts;
+
+        if (t.building && atlas) {
+          // Grounded tabletop contact shadow beneath structures
+          ctx.fillStyle = 'rgba(15, 23, 35, 0.28)';
+          ctx.beginPath();
+          ctx.ellipse(px + ts * 0.5, py + ts * 0.86, ts * 0.44, ts * 0.16, 0, 0, Math.PI * 2);
+          ctx.fill();
+          const sprite = atlas.buildings[t.owner][t.building];
+          const pad = Math.round(ts * -0.1);
+          ctx.drawImage(sprite, px + pad, py + pad - Math.round(ts * 0.08), ts - pad * 2, ts - pad * 2);
+
+          if (t.building === 'hq') {
+            const flag = atlas.flags[t.owner][flagFrame];
+            const fw = Math.round(ts * 0.78);
+            ctx.drawImage(flag, px + Math.round(ts * 0.36), py - Math.round(ts * 0.56), fw, fw);
+            if (this.engine.weather === 'dusk') {
+              const bp = 0.5 + 0.5 * Math.sin(this.animTime * 4 + t.owner);
+              const rg = ctx.createRadialGradient(px + ts / 2, py + ts / 2, 2, px + ts / 2, py + ts / 2, ts * 2.4);
+              rg.addColorStop(0, `rgba(254, 240, 138, ${0.28 + bp * 0.18})`);
+              rg.addColorStop(1, 'rgba(254, 240, 138, 0)');
+              ctx.fillStyle = rg;
+              ctx.fillRect(px - ts * 2, py - ts * 2, ts * 5, ts * 5);
+            }
+          } else if (
+            t.building === 'silo' &&
+            t.owner === this.engine.localFactionId &&
+            this.engine.factions[this.engine.localFactionId].gold >= this.engine.getMissileCost(this.engine.localFactionId)
+          ) {
+            const p = 0.5 + 0.5 * Math.sin(this.animTime * 5);
+            ctx.strokeStyle = `rgba(254, 174, 52, ${0.4 + p * 0.55})`;
+            ctx.lineWidth = 2;
+            ctx.strokeRect(px - 1, py - 1, ts + 2, ts + 2);
+          } else if (this.engine.weather === 'dusk' && (t.building === 'city' || t.building === 'factory' || t.building === 'barracks')) {
+            ctx.fillStyle = 'rgba(254, 224, 120, 0.75)';
+            ctx.fillRect(px + Math.round(ts * 0.26), py + Math.round(ts * 0.42), 2, 2);
+            ctx.fillRect(px + Math.round(ts * 0.62), py + Math.round(ts * 0.42), 2, 2);
+            ctx.fillRect(px + Math.round(ts * 0.44), py + Math.round(ts * 0.64), 2, 2);
+          }
+        } else if (t.terrain === 'mountain' && atlas) {
+          ctx.fillStyle = 'rgba(15, 23, 35, 0.28)';
+          ctx.beginPath();
+          ctx.ellipse(px + ts * 0.52, py + ts * 0.84, ts * 0.45, ts * 0.16, 0, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.drawImage(atlas.mountain, px - 1, py - 2, ts + 2, ts + 2);
+          // Crisp alpine snowcap shimmer on northern & selected high peaks
+          if ((y < MAP_HEIGHT * 0.34 || (x + y * 3) % 5 === 0) && ts >= 12) {
+            ctx.fillStyle = 'rgba(241, 245, 249, 0.88)';
+            ctx.beginPath();
+            ctx.moveTo(px + ts * 0.5, py);
+            ctx.lineTo(px + ts * 0.34, py + ts * 0.28);
+            ctx.lineTo(px + ts * 0.66, py + ts * 0.28);
+            ctx.closePath();
+            ctx.fill();
+          }
+        } else if (t.terrain === 'forest' && atlas) {
+          ctx.fillStyle = 'rgba(15, 28, 22, 0.24)';
+          ctx.beginPath();
+          ctx.ellipse(px + ts * 0.5, py + ts * 0.82, ts * 0.34, ts * 0.12, 0, 0, Math.PI * 2);
+          ctx.fill();
+          const tree = (x + y) % 2 === 0 ? atlas.tree1 : atlas.tree2;
+          ctx.drawImage(tree, px + 1, py - 1, ts - 2, ts - 2);
+        }
+
+        // Stationed Border Garrison marker & pulsing intercept perimeter
+        if (t.garrisonTroops > 0 && t.owner !== 0) {
+          const pulse = 0.55 + 0.35 * Math.sin(this.animTime * 4.5 + x + y);
+          ctx.strokeStyle = `rgba(125, 211, 252, ${pulse * 0.45})`;
+          ctx.lineWidth = 1.5;
+          ctx.setLineDash([4, 4]);
+          ctx.beginPath();
+          ctx.arc(px + ts / 2, py + ts / 2, ts * 2.2, 0, Math.PI * 2);
+          ctx.stroke();
+          ctx.setLineDash([]);
+
+          if (atlas) {
+            const gSprite = atlas.units[t.owner][t.garrisonTroops >= 80 ? 'tank' : 'bazooka'];
+            const gs = Math.round(ts * 0.92);
+            ctx.drawImage(gSprite, px + Math.round((ts - gs) / 2), py + Math.round((ts - gs) / 2), gs, gs);
+          }
+
+          // Shield badge count
+          const gLabel = `${Math.round(t.garrisonTroops)}`;
+          ctx.fillStyle = 'rgba(15, 23, 42, 0.9)';
+          const bw2 = Math.max(20, gLabel.length * 6.5 + 8);
+          ctx.fillRect(px + ts / 2 - bw2 / 2, py + ts - 6, bw2, 11);
+          ctx.strokeStyle = FACTIONS[t.owner].borderHex;
+          ctx.lineWidth = 1.2;
+          ctx.strokeRect(px + ts / 2 - bw2 / 2, py + ts - 6, bw2, 11);
+          ctx.fillStyle = '#fef08a';
+          ctx.font = '700 9px "IBM Plex Mono", monospace';
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.fillText(gLabel, px + ts / 2, py + ts);
+        }
+      }
+    }
+
+    // Pass 4: Hover cursor & tool preview
+    if (this.engine.phase === 'playing' && this.engine.hoverTile) {
+      const { x, y } = this.engine.hoverTile;
+      const px = x * ts;
+      const py = y * ts;
+      const tool = this.engine.activeTool;
+
+      if (tool === 'missile') {
+        const bt = this.engine.selectedBombType;
+        const bDef = BOMBS[bt];
+        const techBonus = this.engine.unlockedTechs.has('supersonic') && bt !== 'cluster' ? 1 : 0;
+        const rad = bDef.radius + techBonus;
+        const offsets: Array<[number, number]> = [
+          [0, 0],
+          [-3, -2],
+          [3, 2],
+          [-2, 3],
+          [3, -2],
+        ];
+        const clusterSub: Array<[number, number]> =
+          bt === 'cluster'
+            ? [
+                [0, 0],
+                [-2, -1],
+                [2, 1],
+                [0, 2],
+              ]
+            : [[0, 0]];
+        const count = this.engine.missileSalvo;
+        ctx.strokeStyle = bDef.accentHex;
+        ctx.lineWidth = 2;
+        for (let s = 0; s < count; s++) {
+          const [ox, oy] = offsets[s];
+          const btx = Math.min(MAP_WIDTH - 1, Math.max(0, x + ox));
+          const bty = Math.min(MAP_HEIGHT - 1, Math.max(0, y + oy));
+          for (const [cxOff, cyOff] of clusterSub) {
+            const tx = Math.min(MAP_WIDTH - 1, Math.max(0, btx + cxOff));
+            const ty = Math.min(MAP_HEIGHT - 1, Math.max(0, bty + cyOff));
+            for (let dy = -rad; dy <= rad; dy++) {
+              for (let dx = -rad; dx <= rad; dx++) {
+                if (Math.hypot(dx, dy) <= rad + 0.35 && inBounds(tx + dx, ty + dy)) {
+                  const bx = (tx + dx) * ts;
+                  const by = (ty + dy) * ts;
+                  if (atlas) {
+                    ctx.globalAlpha = 0.28;
+                    ctx.drawImage(atlas.hazard, bx, by, ts, ts);
+                    ctx.globalAlpha = 1;
+                  }
+                  ctx.fillStyle = `${bDef.accentHex}33`;
+                  ctx.fillRect(bx, by, ts, ts);
+                }
+              }
+            }
+            ctx.beginPath();
+            ctx.arc((tx + 0.5) * ts, (ty + 0.5) * ts, (rad + 0.5) * ts, 0, Math.PI * 2);
+            ctx.stroke();
+          }
+        }
+      } else if (tool === 'ping') {
+        const pulse = 0.6 + 0.4 * Math.sin(this.animTime * 10);
+        ctx.strokeStyle = FACTIONS[this.engine.localFactionId].borderHex;
+        ctx.lineWidth = 2.5;
+        ctx.beginPath();
+        ctx.arc(px + ts / 2, py + ts / 2, ts * (0.9 + pulse * 0.7), 0, Math.PI * 2);
+        ctx.stroke();
+      } else if (tool === 'deploy') {
+        const me = this.engine.localFactionId;
+        const mode = this.engine.selectedDeployMode;
+        const dDef = DEPLOY_MODES[mode];
+        const ht = tiles[tileIndex(x, y)];
+        const isWater = ht.terrain === 'water';
+        const cost = this.engine.getDeployCost(me, mode);
+        const f = this.engine.factions[me];
+        const canAfford = f.gold >= cost && f.troops >= 16;
+        const valid = (mode === 'ship' ? true : !isWater) && canAfford;
+        const origin =
+          mode === 'ship'
+            ? findLaunchCoastTile(tiles, me, x, y)
+            : findBestLandLaunchTile(tiles, me, x, y);
+
+        if (origin) {
+          ctx.save();
+          ctx.strokeStyle = valid ? dDef.accentHex : '#e43b44';
+          ctx.lineWidth = 2.2;
+          ctx.setLineDash([7, 5]);
+          ctx.lineDashOffset = -this.animTime * 36;
+          ctx.beginPath();
+          ctx.moveTo((origin.x + 0.5) * ts, (origin.y + 0.5) * ts);
+          ctx.lineTo(px + ts / 2, py + ts / 2);
+          ctx.stroke();
+          ctx.setLineDash([]);
+          ctx.fillStyle = valid ? dDef.accentHex : '#e43b44';
+          ctx.beginPath();
+          ctx.arc((origin.x + 0.5) * ts, (origin.y + 0.5) * ts, Math.max(4, ts * 0.35), 0, Math.PI * 2);
+          ctx.fill();
+          ctx.restore();
+        }
+
+        const pulse = 0.65 + 0.35 * Math.sin(this.animTime * 9);
+        ctx.fillStyle = valid ? `${dDef.accentHex}38` : 'rgba(228, 59, 68, 0.35)';
+        ctx.fillRect(px, py, ts, ts);
+        ctx.strokeStyle = valid ? dDef.accentHex : '#e43b44';
+        ctx.lineWidth = 2.2;
+        ctx.beginPath();
+        ctx.arc(px + ts / 2, py + ts / 2, ts * (0.85 + pulse * 0.45), 0, Math.PI * 2);
+        ctx.stroke();
+
+        // Compact mode + troops + cost label above target tile
+        const send = Math.max(12, Math.floor(f.troops * this.engine.attackRatio));
+        const label =
+          isWater && mode !== 'ship'
+            ? 'روی خشکی کلیک کنید'
+            : `${dDef.name} · ${send} نیرو${cost > 0 ? ` · ${cost} طلا` : ' · رایگان'}`;
+        ctx.save();
+        ctx.font = 'bold 11px "Vazirmatn", sans-serif';
+        const tw = ctx.measureText(label).width;
+        const bx = px + ts / 2 - tw / 2 - 7;
+        const by = py - 24;
+        ctx.fillStyle = 'rgba(15, 28, 42, 0.92)';
+        ctx.strokeStyle = valid ? dDef.accentHex : '#e43b44';
+        ctx.lineWidth = 1.5;
+        ctx.fillRect(bx, by, tw + 14, 19);
+        ctx.strokeRect(bx, by, tw + 14, 19);
+        ctx.fillStyle = '#ffffff';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(label, px + ts / 2, by + 9.5);
+        ctx.restore();
+      } else if (tool === 'garrison') {
+        const me = this.engine.localFactionId;
+        const valid = tiles[tileIndex(x, y)].owner === me && tiles[tileIndex(x, y)].terrain !== 'water';
+        ctx.fillStyle = valid ? 'rgba(56, 189, 248, 0.32)' : 'rgba(228, 59, 68, 0.35)';
+        ctx.fillRect(px, py, ts, ts);
+        ctx.strokeStyle = valid ? '#38bdf8' : '#e43b44';
+        ctx.lineWidth = 2;
+        ctx.setLineDash([5, 4]);
+        ctx.beginPath();
+        ctx.arc(px + ts / 2, py + ts / 2, ts * 5, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.setLineDash([]);
+      } else if (tool !== 'attack' && tool !== 'ally') {
+        const me = this.engine.localFactionId;
+        const check = canBuildOnTile(tiles, this.engine.factions[me], x, y, tool as BuildingType);
+        ctx.fillStyle = check.ok ? 'rgba(99, 199, 77, 0.42)' : 'rgba(228, 59, 68, 0.45)';
+        ctx.fillRect(px, py, ts, ts);
+        if (tool === 'defense') {
+          // Outer AA flak interception ring (7.5 tiles)
+          ctx.strokeStyle = check.ok ? '#38bdf8' : '#fca5a5';
+          ctx.lineWidth = 1.6;
+          ctx.setLineDash([6, 4]);
+          ctx.beginPath();
+          ctx.arc(px + ts / 2, py + ts / 2, ts * 7.5, 0, Math.PI * 2);
+          ctx.stroke();
+          // Inner active artillery & anti-unit ring (5.2 tiles)
+          ctx.strokeStyle = check.ok ? '#feae34' : '#fca5a5';
+          ctx.fillStyle = check.ok ? 'rgba(254, 174, 52, 0.1)' : 'rgba(228, 59, 68, 0.1)';
+          ctx.lineWidth = 1.8;
+          ctx.setLineDash([4, 3]);
+          ctx.beginPath();
+          ctx.arc(px + ts / 2, py + ts / 2, ts * 5.2, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.stroke();
+          ctx.setLineDash([]);
+        }
+        if (atlas && check.ok) {
+          ctx.globalAlpha = 0.82;
+          ctx.drawImage(atlas.buildings[me][tool as BuildingType], px, py, ts, ts);
+          ctx.globalAlpha = 1;
+        }
+      }
+
+      if (atlas) {
+        ctx.drawImage(atlas.bracket, px - 2, py - 2, ts + 4, ts + 4);
+      } else {
+        ctx.strokeStyle = '#ffffff';
+        ctx.lineWidth = 2;
+        ctx.strokeRect(px, py, ts, ts);
+      }
+
+      // Live tactical hover badge showing terrain, defense multiplier & attack troop cost
+      if (tool === 'attack') {
+        const me = this.engine.localFactionId;
+        const ht = tiles[tileIndex(x, y)];
+        if (ht.terrain !== 'water') {
+          const tName = ht.terrain === 'mountain' ? 'کوه' : ht.terrain === 'forest' ? 'جنگل' : ht.bridge ? 'پل' : 'دشت';
+          const status = ht.empTimer > 0 ? ' · EMP' : ht.fireTimer > 0 ? ' · آتش' : '';
+          let badge = `${tName} · ×${ht.defenseBonus.toFixed(1)}${status}`;
+          let ratioColor = '#cbd5e1';
+
+          if (ht.owner !== me) {
+            const defState = ht.owner !== 0 ? this.engine.factions[ht.owner] : null;
+            const tileCost = computeCaptureCost(
+              ht,
+              me,
+              defState,
+              this.engine.factionHeroes[me] ?? this.engine.heroId,
+              this.engine.factions[me].barracks,
+              this.engine.unlockedTechs.has('artillery'),
+              this.engine.unlockedTechs.has('armor')
+            );
+            const sendTroops = Math.max(0, Math.floor(this.engine.factions[me].troops * this.engine.attackRatio));
+            ratioColor = sendTroops >= tileCost * 2.5 ? '#63c74d' : sendTroops >= tileCost ? '#feae34' : '#fca5a5';
+            badge = `${tName}${status} | ${Math.round(sendTroops)} / ~${Math.round(tileCost)}`;
+          }
+
+          ctx.font = '700 10px "Vazirmatn", "IBM Plex Mono", sans-serif';
+          const bw3 = ctx.measureText(badge).width + 14;
+          const bx = px + ts / 2 - bw3 / 2;
+          const by = Math.max(4, py - 22);
+          ctx.fillStyle = 'rgba(15, 23, 42, 0.92)';
+          ctx.fillRect(bx, by, bw3, 18);
+          ctx.strokeStyle = ratioColor;
+          ctx.lineWidth = 1.5;
+          ctx.strokeRect(bx, by, bw3, 18);
+          ctx.fillStyle = ratioColor;
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.fillText(badge, px + ts / 2, by + 9);
+        }
+      }
+    }
+
+    // Pass 4.5: Air-Drop Supply Crates with parachute descent & golden beacon ring!
+    for (const c of this.engine.supplyCrates) {
+      const cx = (c.x + 0.5) * ts;
+      const cy = (c.y + 0.5) * ts;
+      const pulse = 0.6 + 0.4 * Math.sin(c.pulsePhase);
+      const accent = c.kind === 'gold' ? '#feae34' : c.kind === 'troops' ? '#63c74d' : '#e43b44';
+
+      // Pulsing golden capture ring on ground
+      ctx.save();
+      ctx.strokeStyle = accent;
+      ctx.globalAlpha = 0.35 + pulse * 0.5;
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(cx, cy, ts * (0.9 + pulse * 0.65), 0, Math.PI * 2);
+      ctx.stroke();
+
+      // Altitude offset during parachute descent
+      const alt = (1 - c.dropProgress) * ts * 4.5;
+      const shadowScale = 0.45 + c.dropProgress * 0.55;
+      ctx.fillStyle = 'rgba(0, 0, 0, 0.35)';
+      ctx.globalAlpha = 0.6;
+      ctx.beginPath();
+      ctx.ellipse(cx, cy + ts * 0.15, ts * 0.48 * shadowScale, ts * 0.22 * shadowScale, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Draw parachute canopy if still descending
+      ctx.globalAlpha = 1;
+      if (c.dropProgress < 0.98) {
+        const py = cy - alt;
+        ctx.strokeStyle = '#f8fafc';
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(cx - ts * 0.55, py - ts * 0.7);
+        ctx.lineTo(cx, py);
+        ctx.moveTo(cx + ts * 0.55, py - ts * 0.7);
+        ctx.lineTo(cx, py);
+        ctx.stroke();
+
+        ctx.fillStyle = '#f8fafc';
+        ctx.strokeStyle = '#26161d';
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.arc(cx, py - ts * 0.65, ts * 0.65, Math.PI, 0);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+      }
+
+      // Crisp pixel-styled supply crate box
+      const box = Math.max(12, Math.round(ts * 0.86));
+      const by = cy - alt - box / 2 + (c.dropProgress >= 1 ? Math.sin(c.pulsePhase * 0.8) * 2 : 0);
+      ctx.fillStyle = accent;
+      ctx.fillRect(Math.round(cx - box / 2), Math.round(by), box, box);
+      ctx.strokeStyle = '#26161d';
+      ctx.lineWidth = 2;
+      ctx.strokeRect(Math.round(cx - box / 2), Math.round(by), box, box);
+      ctx.fillStyle = '#26161d';
+      ctx.font = `900 ${Math.max(10, Math.round(box * 0.68))}px "IBM Plex Mono", monospace`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(c.kind === 'gold' ? '$' : c.kind === 'troops' ? '+' : '★', Math.round(cx), Math.round(by + box / 2 + 1));
+      ctx.restore();
+    }
+
+    // Pass 5: Living Units (tanks, soldiers, ships, jets) with foam wakes!
+    for (const u of this.engine.units) {
+      if (!atlas) break;
+      const sprite = atlas.units[u.owner][u.kind];
+      const size = u.kind === 'jet' ? ts * 1.4 : u.kind === 'warship' || u.kind === 'transport' ? ts * 1.25 : ts * 1.04;
+      const ux = u.x * ts;
+      const uy = u.y * ts + (u.kind === 'soldier' || u.kind === 'bazooka' ? Math.sin(this.animTime * 16 + u.id) * 2 : 0);
+
+      // Animated white water foam wake behind ships!
+      if (u.kind === 'warship' || u.kind === 'transport' || u.kind === 'trade') {
+        const dir = u.facingLeft ? 1 : -1;
+        const wakePulse = Math.sin(this.animTime * 8 + u.id) * 2;
+        ctx.fillStyle = 'rgba(224, 247, 255, 0.55)';
+        ctx.fillRect(Math.round(ux + dir * ts * 0.55), Math.round(uy + ts * 0.1 + wakePulse * 0.3), Math.round(ts * 0.35), 2);
+        ctx.fillRect(Math.round(ux + dir * ts * 0.85), Math.round(uy + ts * 0.25 - wakePulse * 0.3), Math.round(ts * 0.28), 2);
+        ctx.fillStyle = 'rgba(224, 247, 255, 0.32)';
+        ctx.fillRect(Math.round(ux + dir * ts * 0.7), Math.round(uy - ts * 0.08), Math.round(ts * 0.3), 2);
+      }
+
+      // Animated paratrooper canopy descent!
+      if (u.isParatrooper) {
+        const altNorm = Math.max(0, Math.min(1.2, u.dropAltitude ?? 0));
+        const altPx = altNorm * ts * 4.2;
+        const py = uy - altPx;
+        const sScale = Math.max(0.35, 1 - altNorm * 0.45);
+        ctx.save();
+        ctx.fillStyle = 'rgba(0, 0, 0, 0.35)';
+        ctx.beginPath();
+        ctx.ellipse(ux, uy + ts * 0.15, ts * 0.35 * sScale, ts * 0.16 * sScale, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = '#f8fafc';
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(ux - ts * 0.42, py - ts * 0.65);
+        ctx.lineTo(ux, py - ts * 0.05);
+        ctx.moveTo(ux + ts * 0.42, py - ts * 0.65);
+        ctx.lineTo(ux, py - ts * 0.05);
+        ctx.stroke();
+        ctx.fillStyle = '#fef08a';
+        ctx.strokeStyle = '#26161d';
+        ctx.lineWidth = 1.4;
+        ctx.beginPath();
+        ctx.arc(ux, py - ts * 0.65, ts * 0.46, Math.PI, 0);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+        ctx.translate(Math.round(ux), Math.round(py));
+        if (u.facingLeft) ctx.scale(-1, 1);
+        ctx.drawImage(sprite, -size * 0.42, -size * 0.42, size * 0.84, size * 0.84);
+        ctx.restore();
+        continue;
+      }
+
+      if (u.deployMode === 'tank' || u.deployMode === 'air' || u.deployMode === 'ship') {
+        const ringColor = DEPLOY_MODES[u.deployMode].accentHex;
+        ctx.save();
+        ctx.strokeStyle = ringColor;
+        ctx.lineWidth = 1.8;
+        ctx.globalAlpha = 0.72;
+        ctx.beginPath();
+        ctx.arc(ux, uy, size * 0.56, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      if (u.kind === 'jet') {
+        ctx.fillStyle = 'rgba(0,0,0,0.28)';
+        ctx.beginPath();
+        ctx.ellipse(ux, uy + ts * 0.85, size * 0.35, size * 0.16, 0, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      ctx.save();
+      ctx.translate(Math.round(ux), Math.round(uy));
+      if (u.facingLeft) ctx.scale(-1, 1);
+      ctx.drawImage(sprite, -size / 2, -size / 2, size, size);
+      ctx.restore();
+    }
+
+    // Pass 5.5: Live animated tactical assault arrows from Barracks/HQ -> front line!
+    for (const atk of this.engine.attacks) {
+      if (atk.troops <= 5) continue;
+      const sx = atk.originX * ts;
+      const sy = atk.originY * ts;
+      const ex = (atk.targetX + 0.5) * ts;
+      const ey = (atk.targetY + 0.5) * ts;
+      const dist = Math.hypot(ex - sx, ey - sy);
+      if (dist < ts * 1.4) continue;
+
+      ctx.save();
+      ctx.strokeStyle = FACTIONS[atk.attacker].borderHex;
+      ctx.globalAlpha = 0.6;
+      ctx.lineWidth = Math.max(2, ts * 0.14);
+      ctx.setLineDash([ts * 0.45, ts * 0.35]);
+      ctx.lineDashOffset = -this.animTime * ts * 2.2;
+      ctx.beginPath();
+      ctx.moveTo(sx, sy);
+      ctx.lineTo(ex, ey);
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      // Crisp arrowhead at target end
+      const ang = Math.atan2(ey - sy, ex - sx);
+      const ah = Math.max(6, ts * 0.4);
+      ctx.fillStyle = FACTIONS[atk.attacker].borderHex;
+      ctx.globalAlpha = 0.85;
+      ctx.beginPath();
+      ctx.moveTo(ex, ey);
+      ctx.lineTo(ex - Math.cos(ang - 0.5) * ah, ey - Math.sin(ang - 0.5) * ah);
+      ctx.lineTo(ex - Math.cos(ang + 0.5) * ah, ey - Math.sin(ang + 0.5) * ah);
+      ctx.closePath();
+      ctx.fill();
+      ctx.restore();
+    }
+
+    // Pass 5.8: AA Flak Tracer beams firing from Defense Posts!
+    for (const ft of this.engine.flakTracers) {
+      ctx.save();
+      ctx.globalAlpha = Math.max(0, ft.life / ft.maxLife);
+      ctx.strokeStyle = ft.color;
+      ctx.lineWidth = 2.5;
+      ctx.beginPath();
+      ctx.moveTo(ft.startX * ts, ft.startY * ts);
+      ctx.lineTo(ft.endX * ts, ft.endY * ts);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // Pass 6: Synchronized Fighter-Bomber Jets & Falling Bombs (bombs ALWAYS drop directly from their jet!)
+    for (const m of this.engine.missiles) {
+      const pos = this.engine.getJetWorldPos(m);
+      const jx = pos.x * ts;
+      const jy = pos.y * ts;
+      const tx = m.targetX * ts;
+      const ty = m.targetY * ts;
+
+      const bDef = BOMBS[m.bombType];
+
+      // Ground target lock reticle while bomb has not detonated
+      if (!m.bombDetonated && !m.intercepted) {
+        const pulse = 0.72 + 0.32 * Math.sin(this.animTime * 16);
+        ctx.save();
+        ctx.strokeStyle = m.owner === 1 ? bDef.accentHex : '#e43b44';
+        ctx.lineWidth = m.bombType === 'nuclear' ? 3 : 2;
+        ctx.beginPath();
+        ctx.arc(tx, ty, ts * (m.bombType === 'nuclear' ? 1.5 : 1) * pulse, 0, Math.PI * 2);
+        ctx.stroke();
+        // Faint dashed approach vector from jet -> target
+        if (!m.bombDropped) {
+          ctx.globalAlpha = 0.35;
+          ctx.setLineDash([4, 4]);
+          ctx.beginPath();
+          ctx.moveTo(jx, jy);
+          ctx.lineTo(tx, ty);
+          ctx.stroke();
+          ctx.setLineDash([]);
+        }
+        ctx.restore();
+      }
+
+      // Falling bomb plunging vertically directly from jet altitude onto target!
+      if (m.bombDropped && !m.bombDetonated && !m.intercepted) {
+        const alt = ts * 1.45 * (1 - m.bombFall);
+        const subOffsets: Array<[number, number]> =
+          m.bombType === 'cluster'
+            ? [
+                [0, 0],
+                [-2 * m.bombFall, -1 * m.bombFall],
+                [2 * m.bombFall, 1 * m.bombFall],
+                [0, 2 * m.bombFall],
+              ]
+            : [[0, 0]];
+        const bSize = Math.max(
+          4,
+          ts * ((m.bombType === 'nuclear' ? 0.42 : 0.28) - m.bombFall * 0.08)
+        );
+        for (const [sox, soy] of subOffsets) {
+          const fx = tx + sox * ts;
+          const fy = ty + soy * ts;
+          // Growing ground shadow under falling bomb
+          ctx.fillStyle = 'rgba(0, 0, 0, 0.38)';
+          ctx.beginPath();
+          ctx.ellipse(fx, fy, bSize * 1.3, bSize * 0.65, 0, 0, Math.PI * 2);
+          ctx.fill();
+          // Bomb warhead body tinted to bomb type
+          ctx.fillStyle = '#26161d';
+          ctx.beginPath();
+          ctx.arc(fx, fy - alt, bSize + 1.5, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.fillStyle = bDef.accentHex;
+          ctx.beginPath();
+          ctx.arc(fx, fy - alt, bSize, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.fillStyle = '#ffffff';
+          ctx.beginPath();
+          ctx.arc(fx - 1, fy - alt - 1, bSize * 0.45, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+
+      // Jet ground shadow directly below flight path
+      const jetAlt = ts * 1.15;
+      ctx.fillStyle = 'rgba(0, 0, 0, 0.28)';
+      ctx.beginPath();
+      ctx.ellipse(jx, jy + jetAlt * 0.65, ts * 0.72, ts * 0.32, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Draw rotated fighter-bomber jet sprite facing EXACTLY along its heading!
+      ctx.save();
+      ctx.translate(Math.round(jx), Math.round(jy - jetAlt * 0.35));
+      ctx.rotate(m.headingRad);
+      if (atlas) {
+        const jSize = ts * (m.bombType === 'nuclear' ? 2.25 : 1.85);
+        ctx.drawImage(atlas.units[m.owner].jet, -jSize / 2, -jSize / 2, jSize, jSize);
+      } else {
+        ctx.fillStyle = FACTIONS[m.owner].borderHex;
+        ctx.beginPath();
+        ctx.moveTo(ts * 0.8, 0);
+        ctx.lineTo(-ts * 0.6, -ts * 0.5);
+        ctx.lineTo(-ts * 0.6, ts * 0.5);
+        ctx.closePath();
+        ctx.fill();
+      }
+      // Visible glowing bomb payload under the jet before drop!
+      if (!m.bombDropped && !m.intercepted) {
+        ctx.fillStyle = bDef.accentHex;
+        ctx.strokeStyle = '#26161d';
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.arc(0, 0, Math.max(3, ts * (m.bombType === 'nuclear' ? 0.24 : 0.16)), 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+
+    // Pass 6.5: Layered Expanding Shockwave Rings
+    for (const sw of this.engine.shockwaves) {
+      ctx.save();
+      ctx.globalAlpha = Math.max(0, sw.life / sw.maxLife) * 0.85;
+      ctx.strokeStyle = sw.color;
+      ctx.lineWidth = Math.max(2, (sw.life / sw.maxLife) * 5);
+      ctx.beginPath();
+      ctx.arc(sw.x * ts, sw.y * ts, sw.radius * ts, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // Pass 7: Pooled Particles
+    for (let i = 0; i < this.engine.particles.length; i++) {
+      const p = this.engine.particles[i];
+      if (!p.active) continue;
+      ctx.globalAlpha = Math.max(0, p.life / p.maxLife);
+      ctx.fillStyle = p.color;
+      const ps = Math.max(2, p.size * ts);
+      ctx.fillRect(Math.round(p.x * ts - ps / 2), Math.round(p.y * ts - ps / 2), Math.round(ps), Math.round(ps));
+    }
+    ctx.globalAlpha = 1;
+
+    // Pass 7.2: Subtle drifting ambient cloud shadows for epic map scale
+    ctx.save();
+    ctx.fillStyle = 'rgba(10, 26, 44, 0.11)';
+    const worldW = MAP_WIDTH * ts;
+    const worldH = MAP_HEIGHT * ts;
+    for (let ci = 0; ci < 5; ci++) {
+      const cx = ((this.animTime * (12 + ci * 3.5) + ci * 410) % (worldW + 320)) - 160;
+      const cy = ((ci * 185 + this.animTime * 2.5) % worldH);
+      const rw = (110 + (ci % 3) * 45) * (ts / 18);
+      const rh = (46 + (ci % 2) * 22) * (ts / 18);
+      ctx.beginPath();
+      ctx.ellipse(cx, cy, rw, rh, -0.08, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
+
+    // Pass 8: Crisp Faction Name & Troop Counter Badges over each alive HQ
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    const fontSize = Math.max(10, Math.round(ts * 0.55));
+    ctx.font = `700 ${fontSize}px "IBM Plex Mono", "Vazirmatn", monospace`;
+
+    for (const fid of PLAYABLE_FACTIONS) {
+      const f = this.engine.factions[fid];
+      if (!f.alive) continue;
+      const cx = (f.hqX + 0.5) * ts;
+      const cy = (f.hqY + 1.25) * ts;
+      const label = `${Math.round(f.troops)}`;
+      const isAlly = Boolean(this.engine.factions[1].allies[fid] && this.engine.factions[1].allies[fid]! > 0);
+      const pillW = Math.max(38, label.length * fontSize * 0.72 + (isAlly ? 18 : 12));
+      const pillH = fontSize + 6;
+
+      ctx.fillStyle = 'rgba(20, 30, 42, 0.9)';
+      ctx.fillRect(Math.round(cx - pillW / 2), Math.round(cy - pillH / 2), Math.round(pillW), Math.round(pillH));
+      ctx.strokeStyle = isAlly ? '#86efac' : FACTIONS[fid].borderHex;
+      ctx.lineWidth = 2;
+      ctx.strokeRect(Math.round(cx - pillW / 2), Math.round(cy - pillH / 2), Math.round(pillW), Math.round(pillH));
+
+      ctx.fillStyle = '#ffffff';
+      ctx.fillText(isAlly ? `★${label}` : label, Math.round(cx), Math.round(cy + 1));
+    }
+
+    // Pass 9: Floating Texts
+    ctx.font = `700 ${Math.max(11, Math.round(ts * 0.58))}px "Vazirmatn", sans-serif`;
+    for (const ft of this.engine.floatingTexts) {
+      ctx.globalAlpha = Math.max(0, ft.life / ft.maxLife);
+      ctx.fillStyle = '#26161d';
+      ctx.fillText(ft.text, ft.x * ts + 1, ft.y * ts + 1);
+      ctx.fillStyle = ft.color;
+      ctx.fillText(ft.text, ft.x * ts, ft.y * ts);
+    }
+    ctx.globalAlpha = 1;
+
+    // Pass 9.5: Pulsing Tactical Map Pings (visible to both friends in multiplayer!)
+    for (const pg of this.engine.pings) {
+      const px2 = pg.x * ts;
+      const py2 = pg.y * ts;
+      const tNorm = 1 - pg.life / pg.maxLife;
+      const ringPhase = (tNorm * 3.5) % 1;
+      ctx.save();
+      ctx.globalAlpha = Math.min(1, pg.life / 0.8);
+      ctx.strokeStyle = pg.color;
+      ctx.lineWidth = 2.5;
+      ctx.beginPath();
+      ctx.arc(px2, py2, ts * (0.5 + ringPhase * 2.8), 0, Math.PI * 2);
+      ctx.stroke();
+
+      ctx.fillStyle = pg.color;
+      ctx.beginPath();
+      ctx.arc(px2, py2, Math.max(4, ts * 0.25), 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = '#26161d';
+      ctx.lineWidth = 1.5;
+      ctx.stroke();
+
+      if (pg.label) {
+        ctx.font = '700 11px "Vazirmatn", sans-serif';
+        const lw = ctx.measureText(pg.label).width + 10;
+        ctx.fillStyle = 'rgba(15, 23, 42, 0.92)';
+        ctx.fillRect(px2 - lw / 2, py2 - ts * 1.15 - 8, lw, 16);
+        ctx.strokeStyle = pg.color;
+        ctx.lineWidth = 1.5;
+        ctx.strokeRect(px2 - lw / 2, py2 - ts * 1.15 - 8, lw, 16);
+        ctx.fillStyle = '#ffffff';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(pg.label, px2, py2 - ts * 1.15);
+      }
+      ctx.restore();
+    }
+
+    ctx.restore();
+
+    // Dynamic Weather Atmosphere Overlay (screen-space for crisp 60fps performance)
+    if (this.engine.weather === 'rain') {
+      ctx.save();
+      ctx.fillStyle = 'rgba(15, 38, 62, 0.16)';
+      ctx.fillRect(0, 0, this.viewW, this.viewH);
+      ctx.strokeStyle = 'rgba(186, 230, 253, 0.34)';
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      for (let i = 0; i < 65; i++) {
+        const rx = ((i * 97 + this.animTime * 420) % (this.viewW + 120)) - 60;
+        const ry = ((i * 67 + this.animTime * 860) % (this.viewH + 120)) - 60;
+        ctx.moveTo(rx, ry);
+        ctx.lineTo(rx - 9, ry + 22);
+      }
+      ctx.stroke();
+      ctx.restore();
+    } else if (this.engine.weather === 'fog') {
+      ctx.save();
+      ctx.fillStyle = 'rgba(203, 213, 225, 0.18)';
+      ctx.fillRect(0, 0, this.viewW, this.viewH);
+      for (let fi = 0; fi < 4; fi++) {
+        const fx = ((this.animTime * (16 + fi * 5) + fi * 320) % (this.viewW + 400)) - 200;
+        const fy = (fi + 0.5) * (this.viewH / 4);
+        ctx.fillStyle = 'rgba(226, 232, 240, 0.1)';
+        ctx.beginPath();
+        ctx.ellipse(fx, fy, 260, 80, 0, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.restore();
+    } else if (this.engine.weather === 'dusk') {
+      ctx.save();
+      ctx.fillStyle = 'rgba(22, 18, 52, 0.28)';
+      ctx.fillRect(0, 0, this.viewW, this.viewH);
+      ctx.restore();
+    }
+
+    // Screen-wide white flash on missile impact
+    if (this.engine.flashAlpha > 0.01) {
+      ctx.fillStyle = `rgba(255, 245, 210, ${this.engine.flashAlpha})`;
+      ctx.fillRect(0, 0, this.viewW, this.viewH);
+    }
+
+    // Update interactive tactical minimap with true frame delta
+    this.renderMinimap(dt);
+  }
+
+  private renderMinimap(dt = 0.016) {
+    const mc = this.minimapCanvas;
+    if (!mc) return;
+    const mctx = mc.getContext('2d');
+    if (!mctx) return;
+
+    const mw = mc.width;
+    const mh = mc.height;
+    const sx = mw / MAP_WIDTH;
+    const sy = mh / MAP_HEIGHT;
+
+    if (!this.minimapBuf || this.minimapBuf.width !== mw || this.minimapBuf.height !== mh) {
+      this.minimapBuf = document.createElement('canvas');
+      this.minimapBuf.width = mw;
+      this.minimapBuf.height = mh;
+      this.minimapAccum = 1;
+    }
+
+    this.minimapAccum += dt;
+    if (this.minimapAccum >= 0.22) {
+      this.minimapAccum = 0;
+      const bctx = this.minimapBuf.getContext('2d')!;
+      const tiles = this.engine.tiles;
+      this.ensureTerrainCache();
+      const depth = this.waterDepth;
+      bctx.fillStyle = '#0f3d66';
+      bctx.fillRect(0, 0, mw, mh);
+
+      for (let y = 0; y < MAP_HEIGHT; y++) {
+        for (let x = 0; x < MAP_WIDTH; x++) {
+          const ti = tileIndex(x, y);
+          const t = tiles[ti];
+          if (t.terrain === 'water') {
+            const d = depth[ti];
+            if (d === 1) bctx.fillStyle = '#48b2e2';
+            else if (d === 2) bctx.fillStyle = '#2072ab';
+            else if (d === 3) bctx.fillStyle = '#155182';
+            else continue;
+            bctx.fillRect(Math.floor(x * sx), Math.floor(y * sy), Math.ceil(sx), Math.ceil(sy));
+            continue;
+          }
+          if (t.owner === 1) bctx.fillStyle = '#00a8f0';
+          else if (t.owner === 2) bctx.fillStyle = '#00f5b0';
+          else if (t.owner === 3) bctx.fillStyle = '#e43b44';
+          else if (t.owner === 4) bctx.fillStyle = '#feae34';
+          else if (t.terrain === 'mountain') bctx.fillStyle = '#6c655c';
+          else if (t.terrain === 'forest') bctx.fillStyle = '#4c7e3b';
+          else bctx.fillStyle = '#89b066';
+          bctx.fillRect(Math.floor(x * sx), Math.floor(y * sy), Math.ceil(sx), Math.ceil(sy));
+
+          if (t.garrisonTroops > 0) {
+            bctx.fillStyle = '#ffffff';
+            bctx.fillRect(Math.floor(x * sx), Math.floor(y * sy), Math.max(2, Math.ceil(sx)), Math.max(2, Math.ceil(sy)));
+          }
+        }
+      }
+    }
+
+    mctx.drawImage(this.minimapBuf, 0, 0);
+
+    // Active supply crates pulse gold on minimap!
+    const cp = 0.5 + 0.5 * Math.sin(this.animTime * 7);
+    for (const c of this.engine.supplyCrates) {
+      mctx.fillStyle = cp > 0.5 ? '#feae34' : '#ffffff';
+      mctx.fillRect(c.x * sx - 2, c.y * sy - 2, 4, 4);
+    }
+
+    // Active fighter-bomber jets on minimap
+    mctx.fillStyle = '#fef08a';
+    for (const m of this.engine.missiles) {
+      const pos = this.engine.getJetWorldPos(m);
+      mctx.fillRect(pos.x * sx - 1.5, pos.y * sy - 1.5, 3, 3);
+    }
+
+    // Active tactical pings on minimap
+    for (const pg of this.engine.pings) {
+      mctx.strokeStyle = pg.color;
+      mctx.lineWidth = 1.5;
+      mctx.beginPath();
+      mctx.arc(pg.x * sx, pg.y * sy, 3 + (1 - pg.life / pg.maxLife) * 4, 0, Math.PI * 2);
+      mctx.stroke();
+    }
+
+    // Current camera viewport rectangle
+    const vx = (-this.camX / this.tileSize) * sx;
+    const vy = (-this.camY / this.tileSize) * sy;
+    const vw = (this.viewW / this.tileSize) * sx;
+    const vh = (this.viewH / this.tileSize) * sy;
+    mctx.strokeStyle = '#ffffff';
+    mctx.lineWidth = 1.5;
+    mctx.strokeRect(
+      Math.max(0.5, vx),
+      Math.max(0.5, vy),
+      Math.min(mw - 1, vw),
+      Math.min(mh - 1, vh)
+    );
+  }
+}

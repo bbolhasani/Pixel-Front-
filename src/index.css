@@ -1,0 +1,282 @@
+@import "tailwindcss";
+
+@layer base {
+  html,
+  body,
+  #root {
+    width: 100%;
+    height: 100%;
+    margin: 0;
+    padding: 0;
+    overflow: hidden;
+    background-color: #0e2438;
+    color: #f8fafc;
+    font-family: "Vazirmatn", system-ui, -apple-system, sans-serif;
+    -webkit-font-smoothing: antialiased;
+    user-select: none;
+    touch-action: manipulation;
+  }
+}
+
+/* Crisp retro tabular monospace font for numerals, hotkeys, timers, multipliers & room codes */
+.font-num {
+  font-family: "IBM Plex Mono", "Courier New", monospace;
+  font-variant-numeric: tabular-nums;
+  direction: ltr;
+  unicode-bidi: isolate;
+  letter-spacing: 0.01em;
+}
+
+.font-pixel-mono {
+  font-family: "IBM Plex Mono", monospace;
+  font-variant-numeric: tabular-nums;
+  direction: ltr;
+  unicode-bidi: isolate;
+}
+
+.pixel-canvas {
+  image-rendering: pixelated;
+  image-rendering: crisp-edges;
+}
+
+/* Subtle pixel checker/dither backdrop overlay for menus */
+.pixel-scrim {
+  background-color: rgba(11, 23, 36, 0.52);
+  background-image:
+    linear-gradient(rgba(8, 18, 28, 0.24) 50%, transparent 50%),
+    radial-gradient(circle at 50% 45%, rgba(16, 40, 62, 0.1) 0%, rgba(8, 18, 28, 0.62) 100%);
+  background-size: 4px 4px, 100% 100%;
+}
+
+/*
+ * Authentic 16-bit stepped pixel frame (Advance Wars / SNES steel bezel)
+ * Hard outer #3f2631 border, sharp corner notch illusion, inner bevel highlight & shadow.
+ */
+.tactical-panel {
+  position: relative;
+  background-color: rgba(24, 38, 54, 0.96);
+  border: 2px solid #161015;
+  box-shadow:
+    inset 0 2px 0 #4d6a88,
+    inset 2px 0 0 #3f5973,
+    inset 0 -2px 0 #14212e,
+    inset -2px 0 0 #1a2a3a,
+    0 4px 0 #0c131a,
+    0 0 0 2px #3f2631;
+}
+
+/* Corner rivet pixels on major panels/modals */
+.pixel-rivets {
+  background-image:
+    linear-gradient(#8b9bb4, #8b9bb4),
+    linear-gradient(#8b9bb4, #8b9bb4),
+    linear-gradient(#8b9bb4, #8b9bb4),
+    linear-gradient(#8b9bb4, #8b9bb4);
+  background-size: 4px 4px;
+  background-repeat: no-repeat;
+  background-position:
+    top 5px left 5px,
+    top 5px right 5px,
+    bottom 5px left 5px,
+    bottom 5px right 5px;
+}
+
+.pixel-inset {
+  background-color: #101c28;
+  border: 2px solid #3f2631;
+  box-shadow:
+    inset 0 2px 0 #0a121a,
+    inset 2px 0 0 #0c151f,
+    0 1px 0 rgba(255, 255, 255, 0.08);
+}
+
+/* Crisp retro tactical button with chunky 3D pixel bevel & snappy press-down */
+.tactical-btn {
+  position: relative;
+  border: 2px solid #1a1116;
+  box-shadow:
+    inset 0 2px 0 rgba(255, 255, 255, 0.34),
+    inset 2px 0 0 rgba(255, 255, 255, 0.16),
+    inset 0 -2px 0 rgba(0, 0, 0, 0.28),
+    inset -2px 0 0 rgba(0, 0, 0, 0.18),
+    0 3px 0 #120b0f;
+  transition: transform 70ms steps(2, end), filter 90ms ease, box-shadow 70ms steps(2, end);
+}
+
+.tactical-btn:hover:not(:disabled) {
+  transform: translateY(-1px);
+  filter: brightness(1.08);
+  box-shadow:
+    inset 0 2px 0 rgba(255, 255, 255, 0.42),
+    inset 2px 0 0 rgba(255, 255, 255, 0.22),
+    inset 0 -2px 0 rgba(0, 0, 0, 0.28),
+    inset -2px 0 0 rgba(0, 0, 0, 0.18),
+    0 4px 0 #120b0f;
+}
+
+.tactical-btn:active:not(:disabled) {
+  transform: translateY(2px);
+  box-shadow:
+    inset 0 2px 0 rgba(0, 0, 0, 0.2),
+    inset 0 -1px 0 rgba(255, 255, 255, 0.15),
+    0 1px 0 #120b0f;
+}
+
+.tactical-btn:focus-visible {
+  outline: 2px solid #feae34;
+  outline-offset: 2px;
+}
+
+/* Selected active tactical state glow rim (hard pixel outline, no fuzzy neon blur) */
+.px-active-ring {
+  box-shadow:
+    inset 0 2px 0 rgba(255, 255, 255, 0.5),
+    inset 0 -2px 0 rgba(0, 0, 0, 0.25),
+    0 0 0 2px #feae34,
+    0 3px 0 #120b0f;
+}
+
+/* Crisp pixel keyboard keycap badge */
+.px-keycap {
+  background-color: #101c28;
+  border: 1px solid #6c8db0;
+  box-shadow: 0 1px 0 #0a1017;
+  color: #feae34;
+  font-family: "IBM Plex Mono", "Courier New", monospace;
+  line-height: 1.1;
+}
+
+/* Segmented LED / pixel progress bar overlay */
+.px-meter-track {
+  position: relative;
+  background-color: #0d1722;
+  border: 2px solid #3f2631;
+  box-shadow: inset 0 2px 0 #060b11;
+  overflow: hidden;
+}
+
+.px-meter-fill {
+  position: relative;
+  height: 100%;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.42), inset 0 -1px 0 rgba(0, 0, 0, 0.28);
+}
+
+.px-meter-track::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background-image: repeating-linear-gradient(
+    to right,
+    transparent 0px,
+    transparent 6px,
+    rgba(10, 16, 23, 0.55) 6px,
+    rgba(10, 16, 23, 0.55) 8px
+  );
+}
+
+/* Crisp hard-edged pixel text shadow (zero blur!) */
+.stroke-text {
+  text-shadow:
+    0 2px 0 #1a1116,
+    0 -1px 0 #1a1116,
+    1px 0 0 #1a1116,
+    -1px 0 0 #1a1116,
+    2px 2px 0 #1a1116;
+}
+
+.stroke-text-lg {
+  text-shadow:
+    0 4px 0 #1a1116,
+    0 -2px 0 #1a1116,
+    2px 0 0 #1a1116,
+    -2px 0 0 #1a1116,
+    2px 4px 0 #1a1116,
+    -2px 4px 0 #1a1116;
+}
+
+/* Subtle stepped bounce for ready ability / banner alerts */
+@keyframes px-pulse-border {
+  0%, 100% {
+    border-color: #feae34;
+  }
+  50% {
+    border-color: #fff3b0;
+  }
+}
+
+.px-ready-flash {
+  animation: px-pulse-border 1.1s steps(2, end) infinite;
+}
+
+/* Stepped pixel scrollbar for chat & modals */
+.px-scroll::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+.px-scroll::-webkit-scrollbar-track {
+  background: #0d1722;
+  border-left: 1px solid #3f2631;
+}
+.px-scroll::-webkit-scrollbar-thumb {
+  background: #4d6a88;
+  border: 1px solid #1a1116;
+}
+.px-scroll::-webkit-scrollbar-thumb:hover {
+  background: #6c8db0;
+}
+
+/* Custom chunky pixel range slider */
+input[type="range"].ratio-slider {
+  -webkit-appearance: none;
+  appearance: none;
+  height: 10px;
+  border-radius: 0;
+  border: 2px solid #3f2631;
+  background:
+    repeating-linear-gradient(
+      to right,
+      #101c28 0px,
+      #101c28 6px,
+      #1d3145 6px,
+      #1d3145 8px
+    );
+  box-shadow: inset 0 2px 0 #091018;
+  cursor: pointer;
+}
+
+input[type="range"].ratio-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 16px;
+  height: 20px;
+  border-radius: 0;
+  background: #feae34;
+  border: 2px solid #1a1116;
+  box-shadow:
+    inset 0 2px 0 #ffe08a,
+    inset 0 -2px 0 #c97e12,
+    0 2px 0 #120b0f;
+  cursor: pointer;
+}
+
+input[type="range"].ratio-slider::-moz-range-thumb {
+  width: 16px;
+  height: 20px;
+  border-radius: 0;
+  background: #feae34;
+  border: 2px solid #1a1116;
+  box-shadow:
+    inset 0 2px 0 #ffe08a,
+    inset 0 -2px 0 #c97e12,
+    0 2px 0 #120b0f;
+  cursor: pointer;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tactical-btn,
+  .px-ready-flash {
+    transition: none;
+    animation: none;
+  }
+}
