@@ -59,10 +59,13 @@ export default defineConfig(({command}) => {
 
           let html = fs.readFileSync(htmlPath, 'utf-8');
 
+          // Remove root file:// redirect script so dist/index.html never loops
+          html = html.replace(/<script[^>]*data-dev-redirect=["']true["'][^>]*>[\s\S]*?<\/script>\s*/gi, '');
+
           // Remove modulepreload links for chunks we inline
           html = html.replace(/<link[^>]+rel=["']modulepreload["'][^>]*>\s*/gi, '');
 
-          // Inline stylesheets
+          // Inline stylesheets cleanly inside <head>
           html = html.replace(
             /<link\s+[^>]*rel=["']stylesheet["'][^>]*href=["']([^"']+)["'][^>]*>/gi,
             (match, href: string) => {
@@ -75,18 +78,31 @@ export default defineConfig(({command}) => {
             }
           );
 
-          // Inline module scripts
+          // Extract built module script(s) and place them as classic inline <script>
+          // right before </body> so file:// works even in browsers that block module scripts.
+          const inlinedScripts: string[] = [];
           html = html.replace(
-            /<script\s+[^>]*type=["']module["'][^>]*src=["']([^"']+)["'][^>]*><\/script>/gi,
+            /<script\s+[^>]*type=["']module["'][^>]*src=["']([^"']+)["'][^>]*><\/script>\s*/gi,
             (match, src: string) => {
               if (/^https?:\/\//i.test(src)) return match;
               const cleanSrc = src.replace(/^\.?\//, '');
               const jsPath = path.resolve(distDir, cleanSrc);
               if (!fs.existsSync(jsPath)) return match;
               const js = fs.readFileSync(jsPath, 'utf-8').replace(/<\/script/gi, '<\\/script');
-              return `<script type="module">${js}</script>`;
+              inlinedScripts.push(`<script>${js}</script>`);
+              return '';
             }
           );
+
+          const errGuard =
+            `<script>window.addEventListener('error',function(e){var r=document.getElementById('root');if(r&&!r.children.length){r.innerHTML='<div dir="rtl" style="padding:24px;font-family:sans-serif;color:#fff;text-align:center"><h2>خطا در اجرای بازی</h2><p style="color:#94a3b8;font-size:13px">'+(e&&e.message?e.message:'')+'</p></div>';}});</script>`;
+
+          if (inlinedScripts.length > 0) {
+            html = html.replace(
+              /<\/body>/i,
+              () => `${errGuard}\n${inlinedScripts.join('\n')}\n</body>`
+            );
+          }
 
           fs.writeFileSync(htmlPath, html, 'utf-8');
         },

@@ -53,8 +53,13 @@ export class MultiplayerClient {
     this.handlers = handlers;
   }
 
-  private isFileProtocol(): boolean {
-    return typeof window !== 'undefined' && window.location.protocol === 'file:';
+  private isOfflineOrigin(): boolean {
+    if (typeof window === 'undefined') return true;
+    return (
+      window.location.protocol === 'file:' ||
+      window.origin === 'null' ||
+      !window.location.host
+    );
   }
 
   private getWsUrl(): string {
@@ -63,7 +68,7 @@ export class MultiplayerClient {
   }
 
   public async fetchNetworkInfo(): Promise<NetworkInfo | null> {
-    if (this.isFileProtocol()) return null;
+    if (this.isOfflineOrigin()) return null;
     try {
       const res = await fetch('/api/network-info');
       if (!res.ok) return null;
@@ -74,7 +79,7 @@ export class MultiplayerClient {
   }
 
   private ensureSocket(): Promise<WebSocket> {
-    if (this.isFileProtocol()) {
+    if (this.isOfflineOrigin()) {
       const msg = 'حالت آنلاین نیازمند اجرای سرور است؛ بخش تک‌نفره به‌صورت آفلاین کاملاً فعال است.';
       this.handlers.onError?.(msg);
       return Promise.reject(new Error(msg));

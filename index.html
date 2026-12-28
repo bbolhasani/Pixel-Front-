@@ -11,9 +11,14 @@
     <meta name="twitter:card" content="summary_large_image" />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@500;700&family=Vazirmatn:wght@400;600;700;800&display=swap" rel="stylesheet" />
+    <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@500;700&family=Vazirmatn:wght@400;600;700;800&display=swap" rel="stylesheet" media="print" onload="this.media='all'" />
+    <script data-dev-redirect="true">
+      if (window.location.protocol === 'file:') {
+        window.location.replace('./dist/index.html');
+      }
+    </script>
   </head>
-  <body data-state="title">
+  <body data-state="title" style="margin:0;background:#0e2438;color:#f8fafc;">
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>
