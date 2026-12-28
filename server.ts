@@ -474,12 +474,13 @@ async function startServer() {
     });
     app.use(vite.middlewares);
   } else {
-    const distDir = path.resolve(__dirname, 'dist');
+    const distDir =
+      path.basename(__dirname) === 'dist' ? __dirname : path.resolve(__dirname, 'dist');
     app.use(express.static(distDir));
     app.use((req, res, next) => {
       if (req.path.startsWith('/api') || req.path.startsWith('/ws')) return next();
       const indexFile = path.resolve(distDir, 'index.html');
-      if (indexFile.startsWith(distDir + path.sep) && fs.existsSync(indexFile)) {
+      if (indexFile.startsWith(distDir) && fs.existsSync(indexFile)) {
         res.sendFile(indexFile);
       } else {
         next();

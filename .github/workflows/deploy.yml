@@ -2,7 +2,7 @@ name: Deploy Pixel Front to GitHub Pages
 
 on:
   push:
-    branches: ['main', 'master']
+    branches-ignore: ['gh-pages']
   workflow_dispatch:
 
 permissions:
