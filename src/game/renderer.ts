@@ -29,6 +29,7 @@ export class GameRenderer {
   private atlas: SpriteAtlas | null = null;
 
   public tileSize = 18;
+  private zoomFloat = 18;
   public camX = 0; // world offset in CSS pixels
   public camY = 0;
   public viewW = 1280;
@@ -103,17 +104,53 @@ export class GameRenderer {
     this.canvas.height = Math.round(height * this.dpr);
     this.ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
     this.ctx.imageSmoothingEnabled = false;
+    this.clampCamera();
+  }
+
+  private getMinTileSize(): number {
+    const isPortraitMobile = this.viewW < 768 && this.viewH > this.viewW;
+    if (isPortraitMobile) {
+      return Math.max(4, Math.floor(Math.min(this.viewW / MAP_WIDTH, this.viewH / MAP_HEIGHT)));
+    }
+    return Math.max(10, Math.ceil(Math.max(this.viewW / MAP_WIDTH, this.viewH / MAP_HEIGHT)));
   }
 
   public fitMapToView() {
-    // Full-screen cover scaling so the huge 96x56 map fills 100% of the viewport edge-to-edge!
-    const coverScale = Math.max(this.viewW / MAP_WIDTH, this.viewH / MAP_HEIGHT);
-    this.tileSize = Math.max(10, Math.ceil(coverScale));
+    const isPortraitMobile = this.viewW < 768 && this.viewH > this.viewW;
+    if (isPortraitMobile && this.engine.phase !== 'title') {
+      // Portrait mobile overview fits the entire 96-tile map width cleanly on screen
+      const fitScale = Math.max(4, Math.floor(this.viewW / MAP_WIDTH));
+      this.tileSize = fitScale;
+      this.zoomFloat = fitScale;
+    } else {
+      // Full-screen cover scaling on desktop/landscape & title demo backdrop
+      const coverScale = Math.max(this.viewW / MAP_WIDTH, this.viewH / MAP_HEIGHT);
+      this.tileSize = Math.max(10, Math.ceil(coverScale));
+      this.zoomFloat = this.tileSize;
+    }
     const worldW = MAP_WIDTH * this.tileSize;
     const worldH = MAP_HEIGHT * this.tileSize;
     this.camX = Math.round((this.viewW - worldW) / 2);
     this.camY = Math.round((this.viewH - worldH) / 2);
     this.clampCamera();
+  }
+
+  public focusMatchStart() {
+    const isPortraitMobile = this.viewW < 768 && this.viewH > this.viewW;
+    if (!isPortraitMobile) {
+      this.fitMapToView();
+      return;
+    }
+    // On portrait phones, zoom to comfortable playable tiles and center on player's HQ
+    const tacticalTile = Math.max(12, Math.min(18, Math.round(this.viewW / 28)));
+    this.tileSize = tacticalTile;
+    this.zoomFloat = tacticalTile;
+    const hq = this.engine.factions[this.engine.localFactionId];
+    if (hq) {
+      this.centerOnTile(hq.hqX, hq.hqY);
+    } else {
+      this.fitMapToView();
+    }
   }
 
   public centerOnTile(tx: number, ty: number) {
@@ -124,8 +161,9 @@ export class GameRenderer {
 
   public zoomBy(factor: number, anchorScreenX: number, anchorScreenY: number) {
     const oldSize = this.tileSize;
-    const minTile = Math.ceil(Math.max(this.viewW / MAP_WIDTH, this.viewH / MAP_HEIGHT));
-    const nextSize = Math.max(minTile, Math.min(54, Math.round(oldSize * factor)));
+    const minTile = this.getMinTileSize();
+    this.zoomFloat = Math.max(minTile, Math.min(54, this.zoomFloat * factor));
+    const nextSize = Math.max(minTile, Math.min(54, Math.round(this.zoomFloat)));
     if (nextSize === oldSize) return;
     const wx = (anchorScreenX - this.camX) / oldSize;
     const wy = (anchorScreenY - this.camY) / oldSize;

@@ -46,89 +46,87 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
   careerWinStreak,
 }) => {
   return (
-    <div className="fixed inset-0 z-20 flex flex-col items-center justify-between p-4 sm:p-6 pointer-events-none">
-      {/* Subtle dithered pixel vignette preserving live battlefield behind */}
-      <div className="fixed inset-0 -z-10 pointer-events-none pixel-scrim" />
+    <div className="fixed inset-0 z-20 overflow-y-auto px-scroll pixel-scrim">
+      <div className="min-h-full w-full flex flex-col items-center justify-between gap-3 p-3 sm:p-6">
+        {/* Top quiet unboxed career rank bar */}
+        <div className="w-full max-w-4xl flex items-center justify-center sm:justify-between gap-4 px-2 text-xs text-slate-100 stroke-text shrink-0">
+          <div className="flex items-center gap-2">
+            <PxCrown className="w-4 h-4" />
+            <span>
+              درجه <strong className="font-num text-[#feae34]">{careerLevel}</strong> · {careerRankTitle}
+            </span>
+          </div>
+          <div className="hidden sm:flex items-center gap-3 text-[11px] text-slate-200">
+            {careerWins > 0 && (
+              <span>
+                پیروزی: <strong className="font-num text-[#63c74d]">{careerWins}</strong>
+              </span>
+            )}
+            {careerWinStreak > 1 && (
+              <span>
+                برد پیاپی: <strong className="font-num text-[#feae34]">{careerWinStreak}</strong>
+              </span>
+            )}
+            {bestShare > 0 && (
+              <span>
+                رکورد: <strong className="font-num text-sky-300">{Math.round(bestShare)}%</strong>
+              </span>
+            )}
+          </div>
+        </div>
 
-      {/* Top quiet unboxed career rank bar */}
-      <div className="w-full max-w-4xl flex items-center justify-center sm:justify-between gap-4 px-2 text-xs text-slate-100 stroke-text">
-        <div className="flex items-center gap-2">
-          <PxCrown className="w-4 h-4" />
-          <span>
-            درجه <strong className="font-num text-[#feae34]">{careerLevel}</strong> · {careerRankTitle}
-          </span>
-        </div>
-        <div className="hidden sm:flex items-center gap-3 text-[11px] text-slate-200">
-          {careerWins > 0 && (
-            <span>
-              پیروزی: <strong className="font-num text-[#63c74d]">{careerWins}</strong>
-            </span>
-          )}
-          {careerWinStreak > 1 && (
-            <span>
-              برد پیاپی: <strong className="font-num text-[#feae34]">{careerWinStreak}</strong>
-            </span>
-          )}
-          {bestShare > 0 && (
-            <span>
-              رکورد: <strong className="font-num text-sky-300">{Math.round(bestShare)}%</strong>
-            </span>
-          )}
-        </div>
-      </div>
-
-      {/* Center riveted pixel command console */}
-      <div className="tactical-panel pixel-rivets pointer-events-auto w-full max-w-lg p-5 sm:p-6 flex flex-col items-center text-center gap-4">
-        {/* Crisp Pixel-Art Emblem Crest */}
-        <div className="flex flex-col items-center gap-2">
-          <svg
-            viewBox="0 0 36 18"
-            className="w-32 h-16 pixel-canvas"
-            shapeRendering="crispEdges"
-            aria-hidden="true"
-          >
-            {/* Left red pennant */}
-            <rect x="0" y="5" width="7" height="6" fill="#3f2631" />
-            <rect x="1" y="6" width="5" height="4" fill="#e43b44" />
-            <rect x="1" y="6" width="4" height="1" fill="#ff8b8e" />
-            <rect x="6" y="4" width="1" height="11" fill="#c0cbdc" />
-            {/* Right green pennant */}
-            <rect x="29" y="5" width="7" height="6" fill="#3f2631" />
-            <rect x="30" y="6" width="5" height="4" fill="#63c74d" />
-            <rect x="30" y="6" width="4" height="1" fill="#9fe68b" />
-            <rect x="29" y="4" width="1" height="11" fill="#c0cbdc" />
-            {/* Center stepped pixel shield */}
-            <rect x="11" y="1" width="14" height="11" fill="#1a1116" />
-            <rect x="12" y="12" width="12" height="3" fill="#1a1116" />
-            <rect x="14" y="15" width="8" height="2" fill="#1a1116" />
-            <rect x="16" y="17" width="4" height="1" fill="#1a1116" />
-            <rect x="12" y="2" width="12" height="10" fill="#009adc" />
-            <rect x="13" y="12" width="10" height="2" fill="#009adc" />
-            <rect x="15" y="14" width="6" height="2" fill="#009adc" />
-            <rect x="17" y="16" width="2" height="1" fill="#009adc" />
-            {/* Inner shield highlight */}
-            <rect x="12" y="2" width="12" height="2" fill="#5fd4ff" />
-            <rect x="18" y="4" width="6" height="8" fill="#0a5e94" />
-            {/* Golden pixel fortress cross */}
-            <rect x="17" y="4" width="2" height="10" fill="#feae34" />
-            <rect x="14" y="7" width="8" height="2" fill="#feae34" />
-            <rect x="17" y="4" width="2" height="2" fill="#fff3b0" />
-            {/* Castle battlements */}
-            <rect x="12" y="0" width="2" height="2" fill="#feae34" />
-            <rect x="17" y="0" width="2" height="2" fill="#feae34" />
-            <rect x="22" y="0" width="2" height="2" fill="#feae34" />
-          </svg>
-          <h1
-            dir="ltr"
-            className="text-4xl sm:text-5xl font-extrabold tracking-wide text-white stroke-text-lg leading-none"
-          >
-            Pixel Front
-          </h1>
-          <p className="text-xs text-sky-200 font-semibold">
-            تسخیر قلمرو · فرمانده فعال:{' '}
-            <span className="font-extrabold text-[#feae34]">{heroName}</span>
-          </p>
-        </div>
+        {/* Center riveted pixel command console */}
+        <div className="tactical-panel pixel-rivets pointer-events-auto w-full max-w-lg p-4 sm:p-6 flex flex-col items-center text-center gap-3 sm:gap-4 my-auto">
+          {/* Crisp Pixel-Art Emblem Crest */}
+          <div className="flex flex-col items-center gap-1.5 sm:gap-2">
+            <svg
+              viewBox="0 0 36 18"
+              className="w-24 h-12 sm:w-32 sm:h-16 pixel-canvas"
+              shapeRendering="crispEdges"
+              aria-hidden="true"
+            >
+              {/* Left red pennant */}
+              <rect x="0" y="5" width="7" height="6" fill="#3f2631" />
+              <rect x="1" y="6" width="5" height="4" fill="#e43b44" />
+              <rect x="1" y="6" width="4" height="1" fill="#ff8b8e" />
+              <rect x="6" y="4" width="1" height="11" fill="#c0cbdc" />
+              {/* Right green pennant */}
+              <rect x="29" y="5" width="7" height="6" fill="#3f2631" />
+              <rect x="30" y="6" width="5" height="4" fill="#63c74d" />
+              <rect x="30" y="6" width="4" height="1" fill="#9fe68b" />
+              <rect x="29" y="4" width="1" height="11" fill="#c0cbdc" />
+              {/* Center stepped pixel shield */}
+              <rect x="11" y="1" width="14" height="11" fill="#1a1116" />
+              <rect x="12" y="12" width="12" height="3" fill="#1a1116" />
+              <rect x="14" y="15" width="8" height="2" fill="#1a1116" />
+              <rect x="16" y="17" width="4" height="1" fill="#1a1116" />
+              <rect x="12" y="2" width="12" height="10" fill="#009adc" />
+              <rect x="13" y="12" width="10" height="2" fill="#009adc" />
+              <rect x="15" y="14" width="6" height="2" fill="#009adc" />
+              <rect x="17" y="16" width="2" height="1" fill="#009adc" />
+              {/* Inner shield highlight */}
+              <rect x="12" y="2" width="12" height="2" fill="#5fd4ff" />
+              <rect x="18" y="4" width="6" height="8" fill="#0a5e94" />
+              {/* Golden pixel fortress cross */}
+              <rect x="17" y="4" width="2" height="10" fill="#feae34" />
+              <rect x="14" y="7" width="8" height="2" fill="#feae34" />
+              <rect x="17" y="4" width="2" height="2" fill="#fff3b0" />
+              {/* Castle battlements */}
+              <rect x="12" y="0" width="2" height="2" fill="#feae34" />
+              <rect x="17" y="0" width="2" height="2" fill="#feae34" />
+              <rect x="22" y="0" width="2" height="2" fill="#feae34" />
+            </svg>
+            <h1
+              dir="ltr"
+              className="text-3xl sm:text-5xl font-extrabold tracking-wide text-white stroke-text-lg leading-none"
+            >
+              Pixel Front
+            </h1>
+            <p className="text-xs text-sky-200 font-semibold">
+              تسخیر قلمرو · فرمانده فعال:{' '}
+              <span className="font-extrabold text-[#feae34]">{heroName}</span>
+            </p>
+          </div>
 
         {/* Map Selector with Pixel Silhouette Previews */}
         <div className="w-full flex flex-col gap-1.5 text-right">
@@ -172,7 +170,7 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
                   key={d.id}
                   type="button"
                   onClick={() => onSelectDifficulty(d.id)}
-                  className={`tactical-btn px-2 py-2 flex items-center justify-center gap-1.5 text-xs font-extrabold cursor-pointer whitespace-nowrap ${
+                  className={`tactical-btn px-2 py-2.5 flex items-center justify-center gap-1.5 text-xs font-extrabold cursor-pointer whitespace-nowrap min-h-[42px] ${
                     active
                       ? 'bg-[#feae34] text-[#26161d] px-active-ring'
                       : 'bg-[#152536] text-slate-200 hover:bg-[#1e354d]'
@@ -219,7 +217,7 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
             <button
               type="button"
               onClick={onOpenHeroSelect}
-              className="tactical-btn w-full bg-[#009adc] hover:bg-[#1ab0f0] text-white font-bold text-xs py-2 px-3 cursor-pointer whitespace-nowrap flex items-center justify-center gap-2"
+              className="tactical-btn w-full bg-[#009adc] hover:bg-[#1ab0f0] text-white font-bold text-xs min-h-[44px] py-2 px-3 cursor-pointer whitespace-nowrap flex items-center justify-center gap-2"
             >
               <HeroPortrait heroId={heroId} className="w-6 h-6 border border-[#1a1116] shrink-0" />
               <span>انتخاب فرمانده ({heroName})</span>
@@ -228,7 +226,7 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
               type="button"
               data-testid="multiplayer-btn"
               onClick={onOpenMultiplayer}
-              className="tactical-btn w-full bg-[#feae34] hover:bg-[#ffc057] text-[#26161d] font-extrabold text-xs py-2.5 px-3 cursor-pointer whitespace-nowrap flex items-center justify-center gap-1.5"
+              className="tactical-btn w-full bg-[#feae34] hover:bg-[#ffc057] text-[#26161d] font-extrabold text-xs min-h-[44px] py-2 px-3 cursor-pointer whitespace-nowrap flex items-center justify-center gap-1.5"
             >
               <PxUsers className="w-4 h-4" />
               <span>بازی با دوست (آنلاین / شبکه)</span>
@@ -237,15 +235,19 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
         </div>
       </div>
 
-      {/* Pixel keycap control strip */}
-      <div className="flex flex-wrap items-center justify-center gap-x-3 gap-y-1 text-[11px] font-semibold text-slate-100 stroke-text pointer-events-none">
-        {KEY_HINTS.map((item) => (
-          <span key={item.k} className="flex items-center gap-1 whitespace-nowrap">
-            <kbd className="px-keycap px-1.5 py-0.5 text-[10px] font-bold">{item.k}</kbd>
-            <span>{item.label}</span>
-          </span>
-        ))}
-        <span className="text-sky-200/90 hidden sm:inline">· چرخ ماوس: زوم · Shift+کلیک: یورش</span>
+        {/* Adaptive Control Hints Strip */}
+        <div className="flex sm:hidden items-center justify-center text-[11px] font-semibold text-sky-200 stroke-text pointer-events-none shrink-0 text-center">
+          لمس نقشه: حمله و ساخت · کشیدن: جابه‌جایی · دو انگشت: زوم
+        </div>
+        <div className="hidden sm:flex flex-wrap items-center justify-center gap-x-3 gap-y-1 text-[11px] font-semibold text-slate-100 stroke-text pointer-events-none shrink-0">
+          {KEY_HINTS.map((item) => (
+            <span key={item.k} className="flex items-center gap-1 whitespace-nowrap">
+              <kbd className="px-keycap px-1.5 py-0.5 text-[10px] font-bold">{item.k}</kbd>
+              <span>{item.label}</span>
+            </span>
+          ))}
+          <span className="text-sky-200/90">· چرخ ماوس: زوم · Shift+کلیک: یورش</span>
+        </div>
       </div>
     </div>
   );

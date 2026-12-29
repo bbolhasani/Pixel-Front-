@@ -1,5 +1,5 @@
-import React, { useState } from 'react';
-import { LogOut, Send } from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import { Crosshair, LogOut, Map as MapIcon, Minus, Plus, Send, X } from 'lucide-react';
 import {
   AIRCRAFT_LIST,
   AIRCRAFT_TYPES,
@@ -89,6 +89,13 @@ interface HudProps {
   onTogglePause: () => void;
   onRestart: () => void;
   onFitMap: () => void;
+  onZoomIn: () => void;
+  onZoomOut: () => void;
+  onCenterHq: () => void;
+  wallEraseMode: boolean;
+  onToggleWallErase: () => void;
+  garrisonRecallMode: boolean;
+  onToggleGarrisonRecall: () => void;
   chatMessages: ChatMessage[];
   onSendChat: (text: string) => void;
   onLeaveMultiplayer: () => void;
@@ -133,6 +140,13 @@ export const Hud: React.FC<HudProps> = ({
   onTogglePause,
   onRestart,
   onFitMap,
+  onZoomIn,
+  onZoomOut,
+  onCenterHq,
+  wallEraseMode,
+  onToggleWallErase,
+  garrisonRecallMode,
+  onToggleGarrisonRecall,
   chatMessages,
   onSendChat,
   onLeaveMultiplayer,
@@ -140,7 +154,35 @@ export const Hud: React.FC<HudProps> = ({
   const [showStandings, setShowStandings] = useState(false);
   const [showTech, setShowTech] = useState(false);
   const [showChat, setShowChat] = useState(false);
+  const [showMobileMap, setShowMobileMap] = useState(false);
+  const [mobileTab, setMobileTab] = useState<'combat' | 'build' | 'tactic'>('combat');
   const [chatDraft, setChatDraft] = useState('');
+  const [isMobile, setIsMobile] = useState(() =>
+    typeof window !== 'undefined' ? window.innerWidth < 640 : false
+  );
+
+  useEffect(() => {
+    const mq = window.matchMedia('(max-width: 639px)');
+    const sync = () => setIsMobile(mq.matches || window.innerWidth < 640);
+    sync();
+    mq.addEventListener('change', sync);
+    window.addEventListener('resize', sync);
+    return () => {
+      mq.removeEventListener('change', sync);
+      window.removeEventListener('resize', sync);
+    };
+  }, []);
+
+  useEffect(() => {
+    const t = snapshot.activeTool;
+    if (t === 'attack' || t === 'deploy' || t === 'garrison' || t === 'wall' || t === 'missile') {
+      setMobileTab('combat');
+    } else if (t === 'ally' || t === 'ping') {
+      setMobileTab('tactic');
+    } else {
+      setMobileTab('build');
+    }
+  }, [snapshot.activeTool]);
   const {
     player,
     standings,
@@ -332,9 +374,11 @@ export const Hud: React.FC<HudProps> = ({
   const actionTools = tools.filter((t) => t.group === 'action');
   const buildTools = tools.filter((t) => t.group === 'build');
   const tacticTools = tools.filter((t) => t.group === 'tactic');
+  const missileTool = tools.find((t) => t.id === 'missile');
+  const mobileCombatTools = missileTool ? [...actionTools, missileTool] : actionTools;
   const activeToolInfo = tools.find((t) => t.id === activeTool);
 
-  const renderToolBtn = (t: ToolItem) => {
+  const renderToolBtn = (t: ToolItem, compactGrid = false) => {
     const isSelected = activeTool === t.id;
     const canAfford = t.cost === 0 || player.gold >= t.cost;
     const locked = Boolean(t.disabled);
@@ -348,7 +392,11 @@ export const Hud: React.FC<HudProps> = ({
           onSetTool(t.id);
         }}
         title={`${t.label} [${t.hotkey}] — ${t.desc}`}
-        className={`tactical-btn relative flex flex-col items-center justify-center min-w-[44px] xl:min-w-[50px] px-1 py-1 cursor-pointer shrink-0 ${
+        className={`tactical-btn relative flex flex-col items-center justify-center ${
+          compactGrid
+            ? 'w-full min-h-[48px] px-0.5 py-1'
+            : 'min-w-[44px] xl:min-w-[50px] px-1 py-1 shrink-0'
+        } cursor-pointer ${
           isSelected
             ? 'bg-[#008fd0] text-white px-active-ring -translate-y-0.5'
             : locked
@@ -358,22 +406,24 @@ export const Hud: React.FC<HudProps> = ({
             : 'bg-[#1b242f] text-slate-400'
         }`}
       >
-        <span className="px-keycap absolute top-0.5 right-0.5 px-1 py-[1px] text-[9px] font-bold">
-          {t.hotkey}
-        </span>
-        <div className="w-6 h-6 flex items-center justify-center mt-0.5">
+        {!compactGrid && (
+          <span className="px-keycap hidden sm:inline-block absolute top-0.5 right-0.5 px-1 py-[1px] text-[9px] font-bold">
+            {t.hotkey}
+          </span>
+        )}
+        <div className="w-5 h-5 sm:w-6 sm:h-6 flex items-center justify-center mt-0.5">
           {t.img ? (
-            <img src={t.img} alt="" className="w-6 h-6 pixel-canvas object-contain" />
+            <img src={t.img} alt="" className="w-5 h-5 sm:w-6 sm:h-6 pixel-canvas object-contain" />
           ) : (
             t.icon
           )}
         </div>
-        <span className="text-[10px] font-bold leading-tight whitespace-nowrap mt-0.5">
+        <span className="text-[10px] font-bold leading-tight whitespace-nowrap mt-0.5 truncate max-w-full">
           {t.label}
         </span>
         {t.cost > 0 ? (
           <span
-            className={`font-num text-[10px] font-bold leading-none mt-0.5 ${
+            className={`font-num text-[9px] sm:text-[10px] font-bold leading-none mt-0.5 ${
               canAfford ? 'text-[#feae34]' : 'text-rose-300'
             }`}
           >
@@ -386,387 +436,655 @@ export const Hud: React.FC<HudProps> = ({
     );
   };
 
+  const dominanceBarElement = (
+    <div
+      className="px-meter-track relative w-full h-2 sm:h-2.5 flex"
+      data-testid="dominance-bar"
+      title={`توازن قدرت نقشه · خط پیروزی: ${goalPct}%`}
+    >
+      {standings
+        .slice()
+        .sort((a, b) => a.id - b.id)
+        .map((st) => (
+          <div
+            key={st.id}
+            className="h-full"
+            style={{
+              width: `${Math.max(0, st.share)}%`,
+              backgroundColor: st.borderHex,
+              transition: 'width 200ms linear',
+            }}
+          />
+        ))}
+      <div style={{ width: `${neutralShare}%`, backgroundColor: '#485869' }} />
+      <div
+        className="absolute top-0 bottom-0 w-[2px] bg-white z-10"
+        style={{ right: `${goalPct}%` }}
+      />
+    </div>
+  );
+
   return (
-    <div className="fixed inset-0 z-10 pointer-events-none flex flex-col justify-between p-2 sm:p-2.5">
+    <div className="fixed inset-0 z-10 pointer-events-none flex flex-col justify-between p-1.5 sm:p-2.5">
       {/* TOP PERIMETER BAR */}
-      <div className="flex flex-wrap sm:flex-nowrap items-center justify-between gap-1.5 sm:gap-2">
-        {/* Right in RTL: Primary Resource Readouts */}
-        <div className="tactical-panel pointer-events-auto px-2.5 sm:px-3 py-1.5 flex items-center gap-2.5 sm:gap-4 w-full sm:w-auto justify-between sm:justify-start">
-          {/* Troops */}
-          <div className="flex items-center gap-2">
-            {icons?.heart ? (
-              <img src={icons.heart} alt="" className="w-5 h-5 sm:w-6 sm:h-6 pixel-canvas shrink-0" />
-            ) : (
-              <PxShield className="w-5 h-5" color="#38bdf8" />
-            )}
-            <div className="flex flex-col leading-tight min-w-[66px] sm:min-w-[82px]">
-              <span className="text-[9px] sm:text-[10px] text-slate-300 font-semibold whitespace-nowrap">
-                نیرو{' '}
-                <span className="font-num text-[#63c74d] text-[9px]">
-                  +{Math.round(player.troopsPerSec)}/s
+      {isMobile ? (
+        <div className="flex flex-col gap-1">
+          <div className="tactical-panel pointer-events-auto px-2 py-1 flex items-center justify-between gap-1.5">
+            {/* Compact Mobile Resource Trio */}
+            <div className="flex items-center gap-2 min-w-0 flex-1">
+              <div className="flex flex-col leading-tight min-w-[54px]">
+                <span className="text-[9px] text-slate-300 font-semibold whitespace-nowrap">
+                  نیرو <span className="font-num text-[#63c74d]">+{Math.round(player.troopsPerSec)}</span>
                 </span>
-              </span>
-              <span
-                className="font-num text-xs sm:text-sm font-bold text-white whitespace-nowrap"
-                data-testid="hud-troops"
+                <span
+                  className="font-num text-[11px] font-bold text-white whitespace-nowrap"
+                  data-testid="hud-troops"
+                >
+                  {Math.round(player.troops)}/{Math.round(player.maxTroops)}
+                </span>
+                <div className="px-meter-track w-full h-1.5 mt-0.5">
+                  <div className="px-meter-fill bg-[#00a8f0]" style={{ width: `${troopFill}%` }} />
+                </div>
+              </div>
+
+              <div className="w-0.5 h-6 bg-[#3f2631] shrink-0" />
+
+              <div className="flex flex-col leading-tight shrink-0">
+                <span className="text-[9px] text-slate-300 font-semibold whitespace-nowrap">طلا</span>
+                <span
+                  className="font-num text-[11px] font-bold text-[#feae34] whitespace-nowrap"
+                  data-testid="hud-gold"
+                >
+                  {Math.round(player.gold)}
+                </span>
+              </div>
+
+              <div className="w-0.5 h-6 bg-[#3f2631] shrink-0" />
+
+              <div className="flex flex-col leading-tight shrink-0">
+                <span className="text-[9px] text-slate-300 font-semibold whitespace-nowrap">قلمرو</span>
+                <span
+                  className="font-num text-[11px] font-bold text-sky-300 whitespace-nowrap"
+                  data-testid="hud-territory"
+                >
+                  {landShare.toFixed(1)}%
+                </span>
+              </div>
+            </div>
+
+            {/* Compact Mobile Top Actions (40px touch height) */}
+            <div className="flex items-center gap-1 shrink-0">
+              {isMultiplayer ? (
+                <button
+                  type="button"
+                  tabIndex={-1}
+                  data-testid="chat-toggle-btn"
+                  onClick={(e) => {
+                    e.currentTarget.blur();
+                    setShowChat((s) => !s);
+                    setShowStandings(false);
+                    setShowTech(false);
+                  }}
+                  aria-label="پیام‌های اتاق"
+                  className={`tactical-btn w-[38px] min-[390px]:w-10 h-10 flex items-center justify-center cursor-pointer ${
+                    showChat ? 'bg-[#008fd0] text-white px-active-ring' : 'bg-[#1b2f43] text-slate-100'
+                  }`}
+                >
+                  <PxChat className="w-4 h-4" />
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  tabIndex={-1}
+                  data-testid="speed-toggle-btn"
+                  onClick={(e) => {
+                    e.currentTarget.blur();
+                    onCycleSpeed();
+                  }}
+                  aria-label="سرعت بازی"
+                  className={`tactical-btn min-w-[38px] min-[390px]:w-10 h-10 px-1 flex items-center justify-center font-num text-[11px] font-bold cursor-pointer ${
+                    speedMultiplier > 1
+                      ? 'bg-[#feae34] text-[#26161d]'
+                      : 'bg-[#1b2f43] text-slate-100'
+                  }`}
+                >
+                  {speedMultiplier}×
+                </button>
+              )}
+
+              <button
+                type="button"
+                tabIndex={-1}
+                data-testid="tech-menu-btn"
+                onClick={(e) => {
+                  e.currentTarget.blur();
+                  setShowTech((s) => !s);
+                  setShowStandings(false);
+                  setShowChat(false);
+                }}
+                aria-label="فناوری نظامی"
+                className={`tactical-btn relative w-[38px] min-[390px]:w-10 h-10 flex items-center justify-center cursor-pointer ${
+                  showTech ? 'bg-[#008fd0] text-white px-active-ring' : 'bg-[#1b2f43] text-slate-100'
+                }`}
               >
-                {Math.round(player.troops)}/{Math.round(player.maxTroops)}
-              </span>
-              <div className="px-meter-track w-full h-2 mt-0.5">
-                <div
-                  className="px-meter-fill bg-[#00a8f0]"
-                  style={{ width: `${troopFill}%` }}
-                />
+                <PxChip className="w-4 h-4" />
+                {hasAffordableTech && !showTech && (
+                  <span className="absolute -top-1 -left-1 w-2.5 h-2.5 bg-[#feae34] border border-[#1a1116]" />
+                )}
+              </button>
+
+              <button
+                type="button"
+                tabIndex={-1}
+                onClick={(e) => {
+                  e.currentTarget.blur();
+                  setShowStandings((s) => !s);
+                  setShowTech(false);
+                  setShowChat(false);
+                }}
+                aria-label="نمایش جدول نیروها"
+                className={`tactical-btn w-[38px] min-[390px]:w-10 h-10 flex items-center justify-center cursor-pointer ${
+                  showStandings
+                    ? 'bg-[#008fd0] text-white px-active-ring'
+                    : 'bg-[#1b2f43] text-slate-100'
+                }`}
+              >
+                <PxUsers className="w-4 h-4" />
+              </button>
+
+              {!isMultiplayer ? (
+                <button
+                  type="button"
+                  tabIndex={-1}
+                  onClick={(e) => {
+                    e.currentTarget.blur();
+                    onTogglePause();
+                  }}
+                  aria-label="مکث بازی"
+                  className="tactical-btn w-[38px] min-[390px]:w-10 h-10 flex items-center justify-center bg-[#1b2f43] text-slate-100 cursor-pointer"
+                >
+                  <PxPause className="w-4 h-4" />
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  tabIndex={-1}
+                  onClick={(e) => {
+                    e.currentTarget.blur();
+                    onLeaveMultiplayer();
+                  }}
+                  aria-label="خروج از اتاق"
+                  className="tactical-btn w-[38px] min-[390px]:w-10 h-10 flex items-center justify-center bg-[#4a1c24] text-rose-200 cursor-pointer"
+                >
+                  <LogOut className="w-4 h-4" />
+                </button>
+              )}
+            </div>
+          </div>
+
+          {/* Slim Mobile Dominance Strip */}
+          {dominanceBarElement}
+        </div>
+      ) : (
+        <div className="flex flex-wrap sm:flex-nowrap items-center justify-between gap-1.5 sm:gap-2">
+          {/* Right in RTL: Primary Resource Readouts */}
+          <div className="tactical-panel pointer-events-auto px-2.5 sm:px-3 py-1.5 flex items-center gap-2.5 sm:gap-4 w-full sm:w-auto justify-between sm:justify-start">
+            {/* Troops */}
+            <div className="flex items-center gap-2">
+              {icons?.heart ? (
+                <img src={icons.heart} alt="" className="w-5 h-5 sm:w-6 sm:h-6 pixel-canvas shrink-0" />
+              ) : (
+                <PxShield className="w-5 h-5" color="#38bdf8" />
+              )}
+              <div className="flex flex-col leading-tight min-w-[66px] sm:min-w-[82px]">
+                <span className="text-[9px] sm:text-[10px] text-slate-300 font-semibold whitespace-nowrap">
+                  نیرو{' '}
+                  <span className="font-num text-[#63c74d] text-[9px]">
+                    +{Math.round(player.troopsPerSec)}/s
+                  </span>
+                </span>
+                <span
+                  className="font-num text-xs sm:text-sm font-bold text-white whitespace-nowrap"
+                  data-testid="hud-troops"
+                >
+                  {Math.round(player.troops)}/{Math.round(player.maxTroops)}
+                </span>
+                <div className="px-meter-track w-full h-2 mt-0.5">
+                  <div
+                    className="px-meter-fill bg-[#00a8f0]"
+                    style={{ width: `${troopFill}%` }}
+                  />
+                </div>
+              </div>
+            </div>
+
+            <div className="w-0.5 h-8 bg-[#3f2631]" />
+
+            {/* Gold */}
+            <div className="flex items-center gap-1.5">
+              <PxCoin className="w-5 h-5 hidden sm:block" />
+              <div className="flex flex-col leading-tight">
+                <span className="text-[9px] sm:text-[10px] text-slate-300 font-semibold whitespace-nowrap">
+                  طلا{' '}
+                  <span className="font-num text-[#feae34] text-[9px]">
+                    +{player.goldPerSec.toFixed(1)}/s
+                  </span>
+                </span>
+                <span
+                  className="font-num text-xs sm:text-sm font-bold text-[#feae34] whitespace-nowrap"
+                  data-testid="hud-gold"
+                >
+                  {Math.round(player.gold)}
+                </span>
+              </div>
+            </div>
+
+            <div className="w-0.5 h-8 bg-[#3f2631]" />
+
+            {/* Territory */}
+            <div className="flex items-center gap-1.5">
+              <PxFlag className="w-4 h-4 hidden sm:block" color="#00a8f0" />
+              <div className="flex flex-col leading-tight">
+                <span className="text-[9px] sm:text-[10px] text-slate-300 font-semibold whitespace-nowrap">
+                  قلمرو <span className="hidden sm:inline text-slate-400">(هدف {goalPct}%)</span>
+                </span>
+                <span
+                  className="font-num text-xs sm:text-sm font-bold text-sky-300 whitespace-nowrap"
+                  data-testid="hud-territory"
+                >
+                  {landShare.toFixed(1)}%
+                </span>
+              </div>
+            </div>
+
+            <div className="hidden sm:block w-0.5 h-8 bg-[#3f2631]" />
+
+            {/* Elapsed Timer */}
+            <div className="hidden sm:flex items-center gap-1.5">
+              <PxClock className="w-4 h-4" />
+              <div className="flex flex-col leading-tight">
+                <span className="text-[10px] text-slate-300 font-semibold">زمان</span>
+                <span className="font-num text-xs font-bold text-slate-100">
+                  {formatClock(elapsed)}
+                </span>
               </div>
             </div>
           </div>
 
-          <div className="w-0.5 h-8 bg-[#3f2631]" />
-
-          {/* Gold */}
-          <div className="flex items-center gap-1.5">
-            <PxCoin className="w-5 h-5 hidden sm:block" />
-            <div className="flex flex-col leading-tight">
-              <span className="text-[9px] sm:text-[10px] text-slate-300 font-semibold whitespace-nowrap">
-                طلا{' '}
-                <span className="font-num text-[#feae34] text-[9px]">
-                  +{player.goldPerSec.toFixed(1)}/s
-                </span>
-              </span>
-              <span
-                className="font-num text-xs sm:text-sm font-bold text-[#feae34] whitespace-nowrap"
-                data-testid="hud-gold"
-              >
-                {Math.round(player.gold)}
-              </span>
-            </div>
-          </div>
-
-          <div className="w-0.5 h-8 bg-[#3f2631]" />
-
-          {/* Territory */}
-          <div className="flex items-center gap-1.5">
-            <PxFlag className="w-4 h-4 hidden sm:block" color="#00a8f0" />
-            <div className="flex flex-col leading-tight">
-              <span className="text-[9px] sm:text-[10px] text-slate-300 font-semibold whitespace-nowrap">
-                قلمرو <span className="hidden sm:inline text-slate-400">(هدف {goalPct}%)</span>
-              </span>
-              <span
-                className="font-num text-xs sm:text-sm font-bold text-sky-300 whitespace-nowrap"
-                data-testid="hud-territory"
-              >
-                {landShare.toFixed(1)}%
-              </span>
-            </div>
-          </div>
-
-          <div className="hidden sm:block w-0.5 h-8 bg-[#3f2631]" />
-
-          {/* Elapsed Timer */}
-          <div className="hidden sm:flex items-center gap-1.5">
-            <PxClock className="w-4 h-4" />
-            <div className="flex flex-col leading-tight">
-              <span className="text-[10px] text-slate-300 font-semibold">زمان</span>
-              <span className="font-num text-xs font-bold text-slate-100">
-                {formatClock(elapsed)}
-              </span>
-            </div>
-          </div>
-        </div>
-
-        {/* Center Compact Live Standings Strip + Segmented Tug-of-War Dominance Bar (Desktop) */}
-        <div className="hidden xl:flex flex-col items-center gap-1 flex-1 pointer-events-none">
-          <div className="tactical-panel pointer-events-auto px-3 py-1.5 flex flex-col gap-1 min-w-[400px]">
-            <div className="flex items-center justify-center gap-3">
-              {standings.map((st) => (
-                <div
-                  key={st.id}
-                  className={`flex items-center gap-1.5 text-[11px] whitespace-nowrap ${
-                    st.alive ? 'opacity-100' : 'opacity-40 line-through'
-                  }`}
-                >
-                  <span
-                    className="w-2.5 h-2.5 border border-[#1a1116] shrink-0"
-                    style={{
-                      backgroundColor: st.borderHex,
-                      boxShadow: 'inset 0 1px 0 rgba(255,255,255,0.45)',
-                    }}
-                  />
-                  <span className="font-bold text-white">
-                    {st.id === localFactionId ? 'شما' : st.name}
-                  </span>
-                  <span className="font-num text-[10px] text-sky-200">{st.share.toFixed(0)}%</span>
-                  {st.id !== localFactionId && st.alive && (
-                    <button
-                      type="button"
-                      tabIndex={-1}
-                      onClick={(e) => {
-                        e.currentTarget.blur();
-                        onToggleAlliance(st.id);
-                      }}
-                      title={st.isAlly ? 'لغو اتحاد' : 'پیمان صلح ۴۵ ثانیه‌ای'}
-                      className={`px-1.5 py-0.5 text-[9px] font-bold border border-[#1a1116] cursor-pointer whitespace-nowrap ${
-                        st.isAlly
-                          ? 'bg-[#63c74d] text-[#11240e]'
-                          : 'bg-[#20364c] text-slate-200 hover:bg-[#2c4a66]'
-                      }`}
-                    >
-                      {st.isAlly ? `${st.allySeconds}s` : 'صلح'}
-                    </button>
-                  )}
-                </div>
-              ))}
-            </div>
-            {/* Live Segmented Pixel Tug-of-War Bar with Victory Line */}
-            <div
-              className="px-meter-track relative w-full h-2.5 flex"
-              data-testid="dominance-bar"
-              title={`توازن قدرت نقشه · خط پیروزی: ${goalPct}%`}
-            >
-              {standings
-                .slice()
-                .sort((a, b) => a.id - b.id)
-                .map((st) => (
+          {/* Center Compact Live Standings Strip + Segmented Tug-of-War Dominance Bar (Desktop) */}
+          <div className="hidden xl:flex flex-col items-center gap-1 flex-1 pointer-events-none">
+            <div className="tactical-panel pointer-events-auto px-3 py-1.5 flex flex-col gap-1 min-w-[400px]">
+              <div className="flex items-center justify-center gap-3">
+                {standings.map((st) => (
                   <div
                     key={st.id}
-                    className="h-full"
-                    style={{
-                      width: `${Math.max(0, st.share)}%`,
-                      backgroundColor: st.borderHex,
-                      transition: 'width 200ms linear',
-                    }}
-                  />
+                    className={`flex items-center gap-1.5 text-[11px] whitespace-nowrap ${
+                      st.alive ? 'opacity-100' : 'opacity-40 line-through'
+                    }`}
+                  >
+                    <span
+                      className="w-2.5 h-2.5 border border-[#1a1116] shrink-0"
+                      style={{
+                        backgroundColor: st.borderHex,
+                        boxShadow: 'inset 0 1px 0 rgba(255,255,255,0.45)',
+                      }}
+                    />
+                    <span className="font-bold text-white">
+                      {st.id === localFactionId ? 'شما' : st.name}
+                    </span>
+                    <span className="font-num text-[10px] text-sky-200">{st.share.toFixed(0)}%</span>
+                    {st.id !== localFactionId && st.alive && (
+                      <button
+                        type="button"
+                        tabIndex={-1}
+                        onClick={(e) => {
+                          e.currentTarget.blur();
+                          onToggleAlliance(st.id);
+                        }}
+                        title={st.isAlly ? 'لغو اتحاد' : 'پیمان صلح ۴۵ ثانیه‌ای'}
+                        className={`px-1.5 py-0.5 text-[9px] font-bold border border-[#1a1116] cursor-pointer whitespace-nowrap ${
+                          st.isAlly
+                            ? 'bg-[#63c74d] text-[#11240e]'
+                            : 'bg-[#20364c] text-slate-200 hover:bg-[#2c4a66]'
+                        }`}
+                      >
+                        {st.isAlly ? `${st.allySeconds}s` : 'صلح'}
+                      </button>
+                    )}
+                  </div>
                 ))}
-              <div style={{ width: `${neutralShare}%`, backgroundColor: '#485869' }} />
+              </div>
+              {dominanceBarElement}
+            </div>
+            {notifications.length > 0 && (
               <div
-                className="absolute top-0 bottom-0 w-[2px] bg-white z-10"
-                style={{ right: `${goalPct}%` }}
-              />
-            </div>
-          </div>
-          {notifications.length > 0 && (
-            <div
-              className="px-3 py-0.5 text-[11px] font-bold stroke-text text-center border-2 border-[#3f2631]"
-              style={{
-                backgroundColor: 'rgba(16, 28, 40, 0.94)',
-                color: notifications[0].color,
-                boxShadow: '0 2px 0 #0c131a',
-              }}
-            >
-              {notifications[0].text}
-            </div>
-          )}
-        </div>
-
-        {/* Utility Buttons Cluster */}
-        <div className="pointer-events-auto flex items-center gap-1 sm:gap-1.5">
-          {/* Weather Readout */}
-          <div
-            data-testid="weather-badge"
-            title={`${weatherDef.name}: ${weatherDef.desc}`}
-            className="tactical-panel h-8 sm:h-9 px-2 flex items-center gap-1.5 text-[11px] font-bold shrink-0"
-            style={{ color: weatherDef.accentHex }}
-          >
-            <PxWeather kind={weather} className="w-4 h-4" />
-            <span className="hidden md:inline">{weatherDef.name}</span>
+                className="px-3 py-0.5 text-[11px] font-bold stroke-text text-center border-2 border-[#3f2631]"
+                style={{
+                  backgroundColor: 'rgba(16, 28, 40, 0.94)',
+                  color: notifications[0].color,
+                  boxShadow: '0 2px 0 #0c131a',
+                }}
+              >
+                {notifications[0].text}
+              </div>
+            )}
           </div>
 
-          {isMultiplayer && roomCode && (
+          {/* Utility Buttons Cluster */}
+          <div className="pointer-events-auto flex items-center gap-1 sm:gap-1.5">
+            {/* Weather Readout */}
             <div
-              data-testid="room-code-badge"
-              className="tactical-panel h-8 sm:h-9 px-2 flex items-center gap-1.5 text-[11px] font-bold text-[#feae34] shrink-0"
+              data-testid="weather-badge"
+              title={`${weatherDef.name}: ${weatherDef.desc}`}
+              className="tactical-panel h-8 sm:h-9 px-2 flex items-center gap-1.5 text-[11px] font-bold shrink-0"
+              style={{ color: weatherDef.accentHex }}
             >
-              <span className="hidden sm:inline text-slate-300">اتاق</span>
-              <span className="font-num tracking-wider" dir="ltr">
-                {roomCode}
-              </span>
+              <PxWeather kind={weather} className="w-4 h-4" />
+              <span className="hidden md:inline">{weatherDef.name}</span>
             </div>
-          )}
 
-          {isMultiplayer && (
+            {isMultiplayer && roomCode && (
+              <div
+                data-testid="room-code-badge"
+                className="tactical-panel h-8 sm:h-9 px-2 flex items-center gap-1.5 text-[11px] font-bold text-[#feae34] shrink-0"
+              >
+                <span className="hidden sm:inline text-slate-300">اتاق</span>
+                <span className="font-num tracking-wider" dir="ltr">
+                  {roomCode}
+                </span>
+              </div>
+            )}
+
+            {isMultiplayer && (
+              <button
+                type="button"
+                tabIndex={-1}
+                data-testid="chat-toggle-btn"
+                onClick={(e) => {
+                  e.currentTarget.blur();
+                  setShowChat((s) => !s);
+                  setShowStandings(false);
+                  setShowTech(false);
+                }}
+                title="پیام‌ها و اعلان تاکتیکی"
+                className={`tactical-btn h-8 sm:h-9 px-2 flex items-center justify-center gap-1.5 text-xs font-bold cursor-pointer ${
+                  showChat ? 'bg-[#008fd0] text-white px-active-ring' : 'bg-[#1b2f43] text-slate-100'
+                }`}
+              >
+                <PxChat className="w-4 h-4" />
+                <span className="hidden sm:inline">پیام</span>
+              </button>
+            )}
+
+            {!isMultiplayer && (
+              <button
+                type="button"
+                tabIndex={-1}
+                data-testid="speed-toggle-btn"
+                onClick={(e) => {
+                  e.currentTarget.blur();
+                  onCycleSpeed();
+                }}
+                title="سرعت بازی"
+                className={`tactical-btn h-8 sm:h-9 px-2 flex items-center justify-center font-num text-[11px] font-bold cursor-pointer ${
+                  speedMultiplier > 1
+                    ? 'bg-[#feae34] text-[#26161d]'
+                    : 'bg-[#1b2f43] text-slate-100'
+                }`}
+              >
+                {speedMultiplier}×
+              </button>
+            )}
+
             <button
               type="button"
               tabIndex={-1}
-              data-testid="chat-toggle-btn"
+              data-testid="tech-menu-btn"
               onClick={(e) => {
                 e.currentTarget.blur();
-                setShowChat((s) => !s);
+                setShowTech((s) => !s);
                 setShowStandings(false);
-                setShowTech(false);
+                setShowChat(false);
               }}
-              title="پیام‌ها و اعلان تاکتیکی"
-              className={`tactical-btn h-8 sm:h-9 px-2 flex items-center justify-center gap-1.5 text-xs font-bold cursor-pointer ${
-                showChat ? 'bg-[#008fd0] text-white px-active-ring' : 'bg-[#1b2f43] text-slate-100'
+              aria-label="فناوری نظامی"
+              title="ارتقاء فناوری نظامی"
+              className={`tactical-btn relative h-8 sm:h-9 px-2 flex items-center justify-center gap-1.5 text-xs font-bold cursor-pointer ${
+                showTech ? 'bg-[#008fd0] text-white px-active-ring' : 'bg-[#1b2f43] text-slate-100'
               }`}
             >
-              <PxChat className="w-4 h-4" />
-              <span className="hidden sm:inline">پیام</span>
+              <PxChip className="w-4 h-4" />
+              <span className="hidden sm:inline">فناوری</span>
+              {hasAffordableTech && !showTech && (
+                <span
+                  className="absolute -top-1 -left-1 w-2.5 h-2.5 bg-[#feae34] border border-[#1a1116]"
+                  title="ارتقاء جدید قابل خرید است"
+                />
+              )}
             </button>
-          )}
 
-          {!isMultiplayer && (
             <button
               type="button"
               tabIndex={-1}
-              data-testid="speed-toggle-btn"
               onClick={(e) => {
                 e.currentTarget.blur();
-                onCycleSpeed();
+                setShowStandings((s) => !s);
+                setShowTech(false);
+                setShowChat(false);
               }}
-              title="سرعت بازی"
-              className={`tactical-btn h-8 sm:h-9 px-2 flex items-center justify-center font-num text-[11px] font-bold cursor-pointer ${
-                speedMultiplier > 1
-                  ? 'bg-[#feae34] text-[#26161d]'
+              aria-label="نمایش جدول نیروها"
+              title="جدول کشورها و اتحاد"
+              className={`tactical-btn w-8 h-8 sm:w-9 sm:h-9 flex items-center justify-center cursor-pointer ${
+                showStandings
+                  ? 'bg-[#008fd0] text-white px-active-ring'
                   : 'bg-[#1b2f43] text-slate-100'
               }`}
             >
-              {speedMultiplier}×
+              <PxUsers className="w-4 h-4" />
             </button>
-          )}
 
-          <button
-            type="button"
-            tabIndex={-1}
-            data-testid="tech-menu-btn"
-            onClick={(e) => {
-              e.currentTarget.blur();
-              setShowTech((s) => !s);
-              setShowStandings(false);
-              setShowChat(false);
-            }}
-            aria-label="فناوری نظامی"
-            title="ارتقاء فناوری نظامی"
-            className={`tactical-btn relative h-8 sm:h-9 px-2 flex items-center justify-center gap-1.5 text-xs font-bold cursor-pointer ${
-              showTech ? 'bg-[#008fd0] text-white px-active-ring' : 'bg-[#1b2f43] text-slate-100'
-            }`}
-          >
-            <PxChip className="w-4 h-4" />
-            <span className="hidden sm:inline">فناوری</span>
-            {hasAffordableTech && !showTech && (
-              <span
-                className="absolute -top-1 -left-1 w-2.5 h-2.5 bg-[#feae34] border border-[#1a1116]"
-                title="ارتقاء جدید قابل خرید است"
-              />
-            )}
-          </button>
-
-          <button
-            type="button"
-            tabIndex={-1}
-            onClick={(e) => {
-              e.currentTarget.blur();
-              setShowStandings((s) => !s);
-              setShowTech(false);
-              setShowChat(false);
-            }}
-            aria-label="نمایش جدول نیروها"
-            title="جدول کشورها و اتحاد"
-            className={`tactical-btn w-8 h-8 sm:w-9 sm:h-9 flex items-center justify-center cursor-pointer ${
-              showStandings
-                ? 'bg-[#008fd0] text-white px-active-ring'
-                : 'bg-[#1b2f43] text-slate-100'
-            }`}
-          >
-            <PxUsers className="w-4 h-4" />
-          </button>
-
-          <button
-            type="button"
-            tabIndex={-1}
-            onClick={(e) => {
-              e.currentTarget.blur();
-              onFitMap();
-            }}
-            aria-label="تنظیم نمای نقشه"
-            title="نمای کامل نقشه"
-            className="tactical-btn w-8 h-8 sm:w-9 sm:h-9 flex items-center justify-center bg-[#1b2f43] text-slate-100 cursor-pointer"
-          >
-            <PxMax className="w-4 h-4" />
-          </button>
-
-          <button
-            type="button"
-            tabIndex={-1}
-            onClick={(e) => {
-              e.currentTarget.blur();
-              onToggleMute();
-            }}
-            aria-label={muted ? 'روشن کردن صدا' : 'قطع صدا'}
-            title="صدا [M]"
-            className="tactical-btn w-8 h-8 sm:w-9 sm:h-9 flex items-center justify-center bg-[#1b2f43] text-slate-100 cursor-pointer"
-          >
-            <PxSound muted={muted} className="w-4 h-4" />
-          </button>
-
-          {!isMultiplayer && (
-            <>
-              <button
-                type="button"
-                tabIndex={-1}
-                onClick={(e) => {
-                  e.currentTarget.blur();
-                  onTogglePause();
-                }}
-                aria-label="مکث بازی"
-                title="مکث [P]"
-                className="tactical-btn w-8 h-8 sm:w-9 sm:h-9 flex items-center justify-center bg-[#1b2f43] text-slate-100 cursor-pointer"
-              >
-                <PxPause className="w-4 h-4" />
-              </button>
-              <button
-                type="button"
-                tabIndex={-1}
-                onClick={(e) => {
-                  e.currentTarget.blur();
-                  onRestart();
-                }}
-                aria-label="شروع مجدد"
-                title="شروع مجدد"
-                className="tactical-btn w-8 h-8 sm:w-9 sm:h-9 flex items-center justify-center bg-[#1b2f43] text-slate-100 cursor-pointer"
-              >
-                <PxReset className="w-4 h-4" />
-              </button>
-            </>
-          )}
-
-          {isMultiplayer && (
             <button
               type="button"
               tabIndex={-1}
               onClick={(e) => {
                 e.currentTarget.blur();
-                onLeaveMultiplayer();
+                onFitMap();
               }}
-              aria-label="خروج از اتاق"
-              title="خروج از بازی آنلاین"
-              className="tactical-btn w-8 h-8 sm:w-9 sm:h-9 flex items-center justify-center bg-[#4a1c24] text-rose-200 hover:bg-[#622630] cursor-pointer"
+              aria-label="تنظیم نمای نقشه"
+              title="نمای کامل نقشه"
+              className="tactical-btn w-8 h-8 sm:w-9 sm:h-9 flex items-center justify-center bg-[#1b2f43] text-slate-100 cursor-pointer"
             >
-              <LogOut className="w-4 h-4" />
+              <PxMax className="w-4 h-4" />
             </button>
-          )}
+
+            <button
+              type="button"
+              tabIndex={-1}
+              onClick={(e) => {
+                e.currentTarget.blur();
+                onToggleMute();
+              }}
+              aria-label={muted ? 'روشن کردن صدا' : 'قطع صدا'}
+              title="صدا [M]"
+              className="tactical-btn w-8 h-8 sm:w-9 sm:h-9 flex items-center justify-center bg-[#1b2f43] text-slate-100 cursor-pointer"
+            >
+              <PxSound muted={muted} className="w-4 h-4" />
+            </button>
+
+            {!isMultiplayer && (
+              <>
+                <button
+                  type="button"
+                  tabIndex={-1}
+                  onClick={(e) => {
+                    e.currentTarget.blur();
+                    onTogglePause();
+                  }}
+                  aria-label="مکث بازی"
+                  title="مکث [P]"
+                  className="tactical-btn w-8 h-8 sm:w-9 sm:h-9 flex items-center justify-center bg-[#1b2f43] text-slate-100 cursor-pointer"
+                >
+                  <PxPause className="w-4 h-4" />
+                </button>
+                <button
+                  type="button"
+                  tabIndex={-1}
+                  onClick={(e) => {
+                    e.currentTarget.blur();
+                    onRestart();
+                  }}
+                  aria-label="شروع مجدد"
+                  title="شروع مجدد"
+                  className="tactical-btn w-8 h-8 sm:w-9 sm:h-9 flex items-center justify-center bg-[#1b2f43] text-slate-100 cursor-pointer"
+                >
+                  <PxReset className="w-4 h-4" />
+                </button>
+              </>
+            )}
+
+            {isMultiplayer && (
+              <button
+                type="button"
+                tabIndex={-1}
+                onClick={(e) => {
+                  e.currentTarget.blur();
+                  onLeaveMultiplayer();
+                }}
+                aria-label="خروج از اتاق"
+                title="خروج از بازی آنلاین"
+                className="tactical-btn w-8 h-8 sm:w-9 sm:h-9 flex items-center justify-center bg-[#4a1c24] text-rose-200 hover:bg-[#622630] cursor-pointer"
+              >
+                <LogOut className="w-4 h-4" />
+              </button>
+            )}
+          </div>
         </div>
+      )}
+
+      {/* Mobile Live Notification Toast (detached so top bar stays compact & non-overlapping) */}
+      {isMobile && notifications.length > 0 && (
+        <div
+          className="fixed top-[74px] left-1/2 -translate-x-1/2 max-w-[60vw] px-2.5 py-0.5 text-[10px] font-bold stroke-text text-center border border-[#3f2631] truncate pointer-events-none z-10"
+          style={{
+            backgroundColor: 'rgba(16, 28, 40, 0.92)',
+            color: notifications[0].color,
+          }}
+        >
+          {notifications[0].text}
+        </div>
+      )}
+
+      {/* Mobile / Tablet Floating Camera & Minimap Controls */}
+      <div className="xl:hidden fixed top-[74px] left-1.5 z-20 flex flex-col gap-1 pointer-events-auto">
+        <button
+          type="button"
+          tabIndex={-1}
+          data-testid="mobile-minimap-toggle"
+          onClick={(e) => {
+            e.currentTarget.blur();
+            setShowMobileMap((s) => !s);
+          }}
+          aria-label="نقشه کوچک"
+          title="نمایش نقشه تاکتیکی"
+          className={`tactical-btn w-10 h-10 flex items-center justify-center cursor-pointer ${
+            showMobileMap ? 'bg-[#008fd0] text-white px-active-ring' : 'bg-[#1b2f43] text-slate-100'
+          }`}
+        >
+          <MapIcon className="w-4 h-4" />
+        </button>
+        <button
+          type="button"
+          tabIndex={-1}
+          data-testid="mobile-zoom-in"
+          onClick={(e) => {
+            e.currentTarget.blur();
+            onZoomIn();
+          }}
+          aria-label="بزرگنمایی"
+          title="بزرگنمایی نقشه"
+          className="tactical-btn w-10 h-10 flex items-center justify-center bg-[#1b2f43] text-slate-100 cursor-pointer"
+        >
+          <Plus className="w-4 h-4" />
+        </button>
+        <button
+          type="button"
+          tabIndex={-1}
+          data-testid="mobile-zoom-out"
+          onClick={(e) => {
+            e.currentTarget.blur();
+            onZoomOut();
+          }}
+          aria-label="کوچک‌نمایی"
+          title="کوچک‌نمایی نقشه"
+          className="tactical-btn w-10 h-10 flex items-center justify-center bg-[#1b2f43] text-slate-100 cursor-pointer"
+        >
+          <Minus className="w-4 h-4" />
+        </button>
+        <button
+          type="button"
+          tabIndex={-1}
+          data-testid="mobile-center-hq"
+          onClick={(e) => {
+            e.currentTarget.blur();
+            onCenterHq();
+          }}
+          aria-label="مرکز ستاد"
+          title="رفتن به ستاد خودی"
+          className="tactical-btn w-10 h-10 flex items-center justify-center bg-[#1b2f43] text-[#feae34] cursor-pointer"
+        >
+          <Crosshair className="w-4 h-4" />
+        </button>
+        {isMobile && (
+          <>
+            <button
+              type="button"
+              tabIndex={-1}
+              onClick={(e) => {
+                e.currentTarget.blur();
+                onFitMap();
+              }}
+              aria-label="تنظیم نمای نقشه"
+              title="نمای کامل نقشه"
+              className="tactical-btn w-10 h-10 flex items-center justify-center bg-[#1b2f43] text-slate-100 cursor-pointer"
+            >
+              <PxMax className="w-4 h-4" />
+            </button>
+            <button
+              type="button"
+              tabIndex={-1}
+              onClick={(e) => {
+                e.currentTarget.blur();
+                onToggleMute();
+              }}
+              aria-label={muted ? 'روشن کردن صدا' : 'قطع صدا'}
+              title="صدا"
+              className="tactical-btn w-10 h-10 flex items-center justify-center bg-[#1b2f43] text-slate-100 cursor-pointer"
+            >
+              <PxSound muted={muted} className="w-4 h-4" />
+            </button>
+          </>
+        )}
       </div>
 
       {/* Live Conquest Combo, Active World Event & Supply Drop Alerts */}
       {(comboCount >= 2 || activeCrateCount > 0 || activeEvent) && (
-        <div className="fixed top-16 right-2 sm:right-3 flex flex-col items-end gap-1.5 pointer-events-none z-20">
+        <div className="fixed top-[74px] sm:top-16 right-1.5 sm:right-3 flex flex-col items-end gap-1 pointer-events-none z-20 max-w-[165px] sm:max-w-none">
           {activeEvent && (
             <div
-              className="tactical-panel px-2.5 py-1.5 min-w-[162px] flex flex-col gap-1"
+              className="tactical-panel px-2 sm:px-2.5 py-1 sm:py-1.5 min-w-[136px] sm:min-w-[162px] flex flex-col gap-0.5 sm:gap-1"
               style={{ borderColor: activeEvent.color }}
               data-testid="world-event-badge"
             >
-              <div className="flex items-center justify-between gap-2 text-[11px] font-extrabold">
-                <span className="flex items-center gap-1" style={{ color: activeEvent.color }}>
-                  <PxBolt className="w-3.5 h-3.5" color={activeEvent.color} />
+              <div className="flex items-center justify-between gap-2 text-[10px] sm:text-[11px] font-extrabold">
+                <span className="flex items-center gap-1 truncate" style={{ color: activeEvent.color }}>
+                  <PxBolt className="w-3 h-3 sm:w-3.5 sm:h-3.5 shrink-0" color={activeEvent.color} />
                   {activeEvent.name}
                 </span>
-                <span className="font-num text-[10px] text-white">
+                <span className="font-num text-[9px] sm:text-[10px] text-white shrink-0">
                   {Math.ceil(activeEvent.remaining)}s
                 </span>
               </div>
-              <div className="text-[9px] text-slate-200 leading-tight">{activeEvent.desc}</div>
-              <div className="px-meter-track w-full h-2">
+              <div className="hidden sm:block text-[9px] text-slate-200 leading-tight">{activeEvent.desc}</div>
+              <div className="px-meter-track w-full h-1.5 sm:h-2">
                 <div
                   className="px-meter-fill"
                   style={{
@@ -783,16 +1101,16 @@ export const Hud: React.FC<HudProps> = ({
           )}
           {comboCount >= 2 && (
             <div
-              className="tactical-panel px-2.5 py-1.5 min-w-[138px] flex flex-col gap-1"
+              className="tactical-panel px-2 sm:px-2.5 py-1 sm:py-1.5 min-w-[120px] sm:min-w-[138px] flex flex-col gap-0.5 sm:gap-1"
               data-testid="combo-badge"
             >
-              <div className="flex items-center justify-between gap-2 text-xs font-extrabold">
+              <div className="flex items-center justify-between gap-2 text-[10px] sm:text-xs font-extrabold">
                 <span className="text-[#feae34]">زنجیره فتح</span>
-                <span className="font-num text-[10px] text-white">
+                <span className="font-num text-[9px] sm:text-[10px] text-white">
                   ×{comboMult} ({comboCount})
                 </span>
               </div>
-              <div className="px-meter-track w-full h-2">
+              <div className="px-meter-track w-full h-1.5 sm:h-2">
                 <div
                   className="px-meter-fill bg-[#feae34]"
                   style={{ width: `${comboFill}%`, transition: 'width 100ms linear' }}
@@ -802,11 +1120,11 @@ export const Hud: React.FC<HudProps> = ({
           )}
           {activeCrateCount > 0 && (
             <div
-              className="tactical-panel px-2.5 py-1 text-[11px] font-bold text-[#feae34]"
+              className="tactical-panel px-2 py-0.5 sm:px-2.5 sm:py-1 text-[10px] sm:text-[11px] font-bold text-[#feae34]"
               style={{ borderColor: '#feae34' }}
               data-testid="crate-alert"
             >
-              محموله امدادی روی نقشه ({activeCrateCount})
+              محموله امدادی ({activeCrateCount})
             </div>
           )}
         </div>
@@ -815,7 +1133,7 @@ export const Hud: React.FC<HudProps> = ({
       {/* Dramatic Non-Blocking Pixel Event Banner */}
       {eventBanner && (
         <div
-          className="tactical-panel pixel-rivets fixed top-24 left-1/2 -translate-x-1/2 pointer-events-none z-20 flex flex-col items-center text-center px-6 py-2 transition-opacity"
+          className="tactical-panel pixel-rivets fixed top-24 left-1/2 -translate-x-1/2 pointer-events-none z-20 flex flex-col items-center text-center px-4 sm:px-6 py-1.5 sm:py-2 transition-opacity max-w-[90vw]"
           style={{
             borderColor: eventBanner.color,
             opacity: Math.min(1, eventBanner.life / 0.45),
@@ -823,12 +1141,12 @@ export const Hud: React.FC<HudProps> = ({
           data-testid="event-banner"
         >
           <div
-            className="text-lg sm:text-xl font-extrabold stroke-text whitespace-nowrap"
+            className="text-base sm:text-xl font-extrabold stroke-text whitespace-nowrap"
             style={{ color: eventBanner.color }}
           >
             {eventBanner.title}
           </div>
-          <div className="text-xs font-semibold text-slate-100 whitespace-nowrap">
+          <div className="text-[11px] sm:text-xs font-semibold text-slate-100 truncate max-w-full">
             {eventBanner.subtitle}
           </div>
         </div>
@@ -836,15 +1154,26 @@ export const Hud: React.FC<HudProps> = ({
 
       {/* Expandable Standings & Diplomacy Panel */}
       {showStandings && (
-        <div className="fixed top-16 left-2 sm:left-3 w-64 tactical-panel pixel-rivets pointer-events-auto p-3 flex flex-col gap-1.5 z-20">
+        <div className="fixed top-[74px] sm:top-16 left-2 right-2 sm:right-auto sm:left-3 sm:w-64 tactical-panel pixel-rivets pointer-events-auto p-3 flex flex-col gap-1.5 z-30 max-h-[55dvh] overflow-y-auto px-scroll">
           <div className="flex items-center justify-between text-[11px] font-extrabold text-[#feae34] border-b-2 border-[#3f2631] pb-1">
             <span>قدرت‌ها و اتحاد</span>
-            <span className="font-num text-[9px] text-slate-300">% · نیرو</span>
+            <div className="flex items-center gap-2">
+              <span className="font-num text-[9px] text-slate-300">% · نیرو</span>
+              <button
+                type="button"
+                tabIndex={-1}
+                onClick={() => setShowStandings(false)}
+                aria-label="بستن جدول"
+                className="tactical-btn w-9 h-9 sm:w-7 sm:h-7 flex items-center justify-center bg-[#1b2f43] text-slate-200 cursor-pointer"
+              >
+                <X className="w-4 h-4 sm:w-3.5 sm:h-3.5" />
+              </button>
+            </div>
           </div>
           {standings.map((st) => (
             <div
               key={st.id}
-              className={`flex items-center justify-between gap-1.5 text-xs py-0.5 ${
+              className={`flex items-center justify-between gap-1.5 text-xs py-1 ${
                 st.alive ? 'opacity-100' : 'opacity-40 line-through'
               }`}
             >
@@ -872,7 +1201,7 @@ export const Hud: React.FC<HudProps> = ({
                       onToggleAlliance(st.id);
                     }}
                     title={st.isAlly ? 'لغو اتحاد' : 'پیمان صلح ۴۵ ثانیه‌ای'}
-                    className={`tactical-btn px-1.5 py-0.5 text-[10px] font-bold cursor-pointer whitespace-nowrap ${
+                    className={`tactical-btn px-2.5 py-2 sm:px-2 sm:py-1 text-[10px] font-bold cursor-pointer whitespace-nowrap ${
                       st.isAlly
                         ? 'bg-[#63c74d] text-[#11240e]'
                         : 'bg-[#20364c] text-slate-200 hover:bg-[#2c4a66]'
@@ -889,10 +1218,21 @@ export const Hud: React.FC<HudProps> = ({
 
       {/* Expandable Military Tech Upgrades Panel */}
       {showTech && (
-        <div className="fixed top-16 left-2 sm:left-3 w-76 tactical-panel pixel-rivets pointer-events-auto p-3 flex flex-col gap-2 z-20">
+        <div className="fixed top-[74px] sm:top-16 left-2 right-2 sm:right-auto sm:left-3 sm:w-76 tactical-panel pixel-rivets pointer-events-auto p-3 flex flex-col gap-2 z-30 max-h-[55dvh] overflow-y-auto px-scroll">
           <div className="flex items-center justify-between text-xs font-extrabold text-[#feae34] border-b-2 border-[#3f2631] pb-1">
             <span>فناوری‌های نظامی</span>
-            <span className="font-num text-[10px] text-slate-300">{unlockedTechs.length}/3</span>
+            <div className="flex items-center gap-2">
+              <span className="font-num text-[10px] text-slate-300">{unlockedTechs.length}/3</span>
+              <button
+                type="button"
+                tabIndex={-1}
+                onClick={() => setShowTech(false)}
+                aria-label="بستن فناوری"
+                className="tactical-btn w-9 h-9 sm:w-7 sm:h-7 flex items-center justify-center bg-[#1b2f43] text-slate-200 cursor-pointer"
+              >
+                <X className="w-4 h-4 sm:w-3.5 sm:h-3.5" />
+              </button>
+            </div>
           </div>
           {TECH_LIST.map((tech) => {
             const owned = unlockedTechs.includes(tech.id);
@@ -941,14 +1281,25 @@ export const Hud: React.FC<HudProps> = ({
       {/* Expandable Multiplayer Tactical Chat & Quick Callouts */}
       {isMultiplayer && showChat && (
         <div
-          className="fixed top-16 left-2 sm:left-3 w-76 tactical-panel pixel-rivets pointer-events-auto p-3 flex flex-col gap-2 z-20"
+          className="fixed top-[74px] sm:top-16 left-2 right-2 sm:right-auto sm:left-3 sm:w-76 tactical-panel pixel-rivets pointer-events-auto p-3 flex flex-col gap-2 z-30 max-h-[60dvh] overflow-y-auto px-scroll"
           data-testid="chat-drawer"
         >
           <div className="flex items-center justify-between text-xs font-extrabold text-[#63c74d] border-b-2 border-[#3f2631] pb-1">
             <span>ارتباط تاکتیکی اتاق</span>
-            <span className="font-num text-[10px] text-slate-300" dir="ltr">
-              {roomCode}
-            </span>
+            <div className="flex items-center gap-2">
+              <span className="font-num text-[10px] text-slate-300" dir="ltr">
+                {roomCode}
+              </span>
+              <button
+                type="button"
+                tabIndex={-1}
+                onClick={() => setShowChat(false)}
+                aria-label="بستن پیام‌ها"
+                className="tactical-btn w-9 h-9 sm:w-7 sm:h-7 flex items-center justify-center bg-[#1b2f43] text-slate-200 cursor-pointer"
+              >
+                <X className="w-4 h-4 sm:w-3.5 sm:h-3.5" />
+              </button>
+            </div>
           </div>
           <div className="pixel-inset max-h-40 overflow-y-auto px-scroll flex flex-col gap-1 text-[11px] p-2">
             {chatMessages.length === 0 ? (
@@ -982,7 +1333,7 @@ export const Hud: React.FC<HudProps> = ({
                 type="button"
                 tabIndex={-1}
                 onClick={() => onSendChat(label)}
-                className="tactical-btn px-1.5 py-1 bg-[#1b334a] hover:bg-[#274868] text-[10px] font-bold text-amber-200 cursor-pointer"
+                className="tactical-btn px-1.5 py-1.5 bg-[#1b334a] hover:bg-[#274868] text-[10px] font-bold text-amber-200 cursor-pointer"
               >
                 {label}
               </button>
@@ -1008,17 +1359,23 @@ export const Hud: React.FC<HudProps> = ({
             />
             <button
               type="submit"
-              className="tactical-btn w-8 h-8 bg-[#008fd0] hover:bg-[#19abeb] flex items-center justify-center text-white cursor-pointer shrink-0"
+              className="tactical-btn w-9 h-9 bg-[#008fd0] hover:bg-[#19abeb] flex items-center justify-center text-white cursor-pointer shrink-0"
               aria-label="ارسال پیام"
             >
-              <Send className="w-3.5 h-3.5" />
+              <Send className="w-4 h-4" />
             </button>
           </form>
         </div>
       )}
 
-      {/* Interactive Pixel Radar Minimap (Desktop) */}
-      <div className="hidden xl:flex fixed bottom-[92px] min-[1420px]:bottom-2.5 left-2.5 z-20 flex-col pointer-events-auto">
+      {/* Single Interactive Pixel Radar Minimap (Always visible on xl+, toggleable on mobile/tablet) */}
+      <div
+        className={
+          showMobileMap
+            ? 'flex fixed top-[74px] left-13 z-20 flex-col pointer-events-auto xl:top-auto xl:bottom-[92px] min-[1420px]:bottom-2.5 xl:left-2.5'
+            : 'hidden xl:flex fixed bottom-[92px] min-[1420px]:bottom-2.5 left-2.5 z-20 flex-col pointer-events-auto'
+        }
+      >
         <div className="tactical-panel p-1.5 flex flex-col gap-1">
           <div className="flex items-center justify-between px-0.5 text-[9px] font-bold text-slate-300">
             <span>نقشه تاکتیکی</span>
@@ -1044,10 +1401,10 @@ export const Hud: React.FC<HudProps> = ({
       </div>
 
       {/* UNIFIED BOTTOM COMMAND DOCK */}
-      <div className="flex flex-col items-center gap-1.5">
+      <div className="flex flex-col items-center gap-1 sm:gap-1.5">
         {activeTool === 'missile' ? (
-          <div className="tactical-panel pointer-events-auto px-2.5 py-1.5 flex flex-wrap items-center justify-center gap-2 text-xs max-w-[96vw]">
-            <div className="flex items-center gap-1.5 flex-wrap justify-center">
+          <div className="tactical-panel pointer-events-auto px-2 py-1.5 flex flex-nowrap sm:flex-wrap items-center justify-start sm:justify-center gap-1.5 sm:gap-2 text-xs max-w-[97vw] overflow-x-auto">
+            <div className="flex items-center gap-1.5 shrink-0 sm:flex-wrap sm:justify-center">
               {BOMB_LIST.map((b) => {
                 const discounted = Math.round(b.cost * hero.missileCostMult);
                 const selected = selectedBombType === b.id;
@@ -1063,7 +1420,7 @@ export const Hud: React.FC<HudProps> = ({
                       onSetBombType(b.id);
                     }}
                     title={`${b.name} — ${b.shortDesc}`}
-                    className={`tactical-btn px-2 py-1 flex items-center gap-1.5 leading-tight cursor-pointer min-w-[78px] ${
+                    className={`tactical-btn px-2 py-1 flex items-center gap-1.5 leading-tight cursor-pointer shrink-0 min-h-[40px] ${
                       selected
                         ? 'bg-[#214566] text-white px-active-ring'
                         : affordable
@@ -1072,10 +1429,10 @@ export const Hud: React.FC<HudProps> = ({
                     }`}
                     style={{ borderColor: selected ? b.accentHex : '#1a1116' }}
                   >
-                    <PxBomb type={b.id} className="w-4 h-4" />
+                    <PxBomb type={b.id} className="w-4 h-4 shrink-0" />
                     <div className="flex flex-col items-start">
                       <span
-                        className="text-[11px] font-bold"
+                        className="text-[10px] sm:text-[11px] font-bold whitespace-nowrap"
                         style={{ color: selected ? b.accentHex : undefined }}
                       >
                         {b.name}
@@ -1092,8 +1449,8 @@ export const Hud: React.FC<HudProps> = ({
                 );
               })}
             </div>
-            <div className="w-0.5 h-8 bg-[#3f2631] hidden sm:block" />
-            <div className="flex items-center gap-1">
+            <div className="w-0.5 h-7 bg-[#3f2631] shrink-0" />
+            <div className="flex items-center gap-1 shrink-0">
               {([1, 3, 5] as const).map((cnt) => (
                 <button
                   key={cnt}
@@ -1104,7 +1461,7 @@ export const Hud: React.FC<HudProps> = ({
                     e.currentTarget.blur();
                     onSetSalvo(cnt);
                   }}
-                  className={`tactical-btn px-2 py-1 font-num text-[11px] font-bold cursor-pointer ${
+                  className={`tactical-btn min-w-[40px] min-h-[40px] px-2 py-1 font-num text-[11px] font-bold cursor-pointer ${
                     missileSalvo === cnt
                       ? 'bg-[#e43b44] text-white'
                       : 'bg-[#1b2f43] text-slate-200 hover:bg-[#2a455e]'
@@ -1121,7 +1478,7 @@ export const Hud: React.FC<HudProps> = ({
           </div>
         ) : activeTool === 'defense' ? (
           <div
-            className="tactical-panel pointer-events-auto px-2.5 py-1.5 flex flex-wrap items-center justify-center gap-2 text-xs max-w-[96vw]"
+            className="tactical-panel pointer-events-auto px-2 py-1.5 grid grid-cols-4 sm:flex sm:flex-wrap items-center justify-center gap-1 sm:gap-2 text-xs w-full sm:w-auto max-w-[97vw]"
             data-testid="defense-bar"
           >
             {DEFENSE_LIST.map((df) => {
@@ -1138,7 +1495,7 @@ export const Hud: React.FC<HudProps> = ({
                     onSetDefenseType(df.id);
                   }}
                   title={`${df.name} — ${df.shortDesc}`}
-                  className={`tactical-btn px-2.5 py-1 flex items-center gap-2 leading-tight cursor-pointer ${
+                  className={`tactical-btn px-1.5 sm:px-2.5 py-1 min-h-[40px] flex items-center justify-center sm:justify-start gap-1 sm:gap-2 leading-tight cursor-pointer ${
                     selected
                       ? 'bg-[#214566] text-white px-active-ring'
                       : affordable
@@ -1147,10 +1504,10 @@ export const Hud: React.FC<HudProps> = ({
                   }`}
                   style={{ borderColor: selected ? df.accentHex : '#1a1116' }}
                 >
-                  <PxDefenseIcon className="w-4 h-4" type={df.id} />
-                  <div className="flex flex-col items-start">
+                  <PxDefenseIcon className="w-4 h-4 shrink-0" type={df.id} />
+                  <div className="flex flex-col items-start min-w-0">
                     <span
-                      className="text-[11px] font-bold"
+                      className="text-[9px] sm:text-[11px] font-bold truncate max-w-full"
                       style={{ color: selected ? df.accentHex : undefined }}
                     >
                       {df.name}
@@ -1171,67 +1528,16 @@ export const Hud: React.FC<HudProps> = ({
             </span>
           </div>
         ) : activeTool === 'deploy' ? (
-          <div className="flex flex-col items-center gap-1.5 max-w-[96vw]" data-testid="deploy-bar">
-            {selectedDeployMode === 'air' && (
-              <div
-                className="tactical-panel pointer-events-auto px-2 py-1 flex flex-wrap items-center justify-center gap-1.5 text-xs"
-                data-testid="aircraft-bar"
-              >
-                {AIRCRAFT_LIST.map((ac) => {
-                  const selected = selectedAircraftType === ac.id;
-                  const affordable = player.gold >= ac.cost && (!ac.usesTroops || player.troops >= 16);
-                  return (
-                    <button
-                      key={ac.id}
-                      type="button"
-                      tabIndex={-1}
-                      data-testid={`aircraft-${ac.id}`}
-                      onClick={(e) => {
-                        e.currentTarget.blur();
-                        onSetAircraftType(ac.id);
-                      }}
-                      title={`${ac.name} — ${ac.shortDesc}`}
-                      className={`tactical-btn px-2 py-1 flex items-center gap-1.5 leading-tight cursor-pointer ${
-                        selected
-                          ? 'bg-[#214566] text-white px-active-ring'
-                          : affordable
-                          ? 'bg-[#152536] text-slate-200 hover:bg-[#1e354d]'
-                          : 'bg-[#131d27] text-slate-400 opacity-70'
-                      }`}
-                      style={{ borderColor: selected ? ac.accentHex : '#1a1116' }}
-                    >
-                      <PxAircraftIcon className="w-4 h-4" type={ac.id} />
-                      <div className="flex flex-col items-start">
-                        <span
-                          className="text-[10px] font-bold whitespace-nowrap"
-                          style={{ color: selected ? ac.accentHex : undefined }}
-                        >
-                          {ac.name}
-                        </span>
-                        <span
-                          className={`font-num text-[9px] font-bold ${
-                            affordable ? 'text-[#feae34]' : 'text-rose-300'
-                          }`}
-                        >
-                          {ac.cost}{!ac.usesTroops ? ' · آزاد' : ''}
-                        </span>
-                      </div>
-                    </button>
-                  );
-                })}
-              </div>
-            )}
-            <div className="tactical-panel pointer-events-auto px-2.5 py-1.5 flex flex-wrap items-center justify-center gap-2 text-xs">
-              {DEPLOY_LIST.map((d) => {
-                const cost =
-                  d.id === 'ship' && player.ports > 0
-                    ? 0
-                    : d.id === 'air'
-                    ? AIRCRAFT_TYPES[selectedAircraftType].cost
-                    : d.cost;
-                const needsTroops = d.id !== 'air' || AIRCRAFT_TYPES[selectedAircraftType].usesTroops;
+          isMobile ? (
+            /* Single compact unified strip on mobile: Land | Ship | Air + 4 aircraft */
+            <div
+              className="tactical-panel pointer-events-auto px-2 py-1.5 flex items-center gap-1.5 text-xs max-w-[97vw] overflow-x-auto"
+              data-testid="deploy-bar"
+            >
+              {DEPLOY_LIST.filter((d) => d.id !== 'air').map((d) => {
+                const cost = d.id === 'ship' && player.ports > 0 ? 0 : d.cost;
                 const selected = selectedDeployMode === d.id;
-                const affordable = player.gold >= cost && (!needsTroops || player.troops >= 16);
+                const affordable = player.gold >= cost && player.troops >= 16;
                 return (
                   <button
                     key={d.id}
@@ -1242,49 +1548,229 @@ export const Hud: React.FC<HudProps> = ({
                       e.currentTarget.blur();
                       onSetDeployMode(d.id);
                     }}
-                    title={`${d.name} — ${d.shortDesc}`}
-                    className={`tactical-btn px-2.5 py-1 flex items-center gap-2 leading-tight cursor-pointer ${
+                    className={`tactical-btn px-2 py-1 min-h-[40px] flex items-center gap-1.5 leading-tight cursor-pointer shrink-0 ${
                       selected
                         ? 'bg-[#214566] text-white px-active-ring'
                         : affordable
-                        ? 'bg-[#152536] text-slate-200 hover:bg-[#1e354d]'
+                        ? 'bg-[#152536] text-slate-200'
                         : 'bg-[#131d27] text-slate-400 opacity-70'
                     }`}
                     style={{ borderColor: selected ? d.accentHex : '#1a1116' }}
                   >
-                    {d.id === 'air' ? (
-                      <PxPlane className="w-4 h-4" color={d.accentHex} />
-                    ) : d.id === 'ship' ? (
-                      <PxAnchor className="w-4 h-4" color={d.accentHex} />
+                    {d.id === 'ship' ? (
+                      <PxAnchor className="w-4 h-4 shrink-0" color={d.accentHex} />
                     ) : (
-                      <PxTank className="w-4 h-4" color={d.accentHex} />
+                      <PxTank className="w-4 h-4 shrink-0" color={d.accentHex} />
                     )}
                     <div className="flex flex-col items-start">
-                      <span
-                        className="text-[11px] font-bold"
-                        style={{ color: selected ? d.accentHex : undefined }}
-                      >
-                        {d.name}
-                      </span>
-                      <span
-                        className={`font-num text-[9px] font-bold ${
-                          affordable ? 'text-[#feae34]' : 'text-rose-300'
-                        }`}
-                      >
-                        {cost === 0 ? 'رایگان' : `${cost}`}
+                      <span className="text-[10px] font-bold whitespace-nowrap">{d.name}</span>
+                      <span className={`font-num text-[9px] font-bold ${affordable ? 'text-[#feae34]' : 'text-rose-300'}`}>
+                        {cost === 0 ? 'رایگان' : cost}
                       </span>
                     </div>
                   </button>
                 );
               })}
-              <span className="text-[10px] text-slate-200 hidden md:inline mr-1">
-                {selectedDeployMode === 'air'
-                  ? AIRCRAFT_TYPES[selectedAircraftType].shortDesc
-                  : DEPLOY_MODES[selectedDeployMode].shortDesc}
-              </span>
+              <div className="w-0.5 h-7 bg-[#3f2631] shrink-0" />
+              {AIRCRAFT_LIST.map((ac) => {
+                const selected = selectedDeployMode === 'air' && selectedAircraftType === ac.id;
+                const affordable = player.gold >= ac.cost && (!ac.usesTroops || player.troops >= 16);
+                return (
+                  <button
+                    key={ac.id}
+                    type="button"
+                    tabIndex={-1}
+                    data-testid={`aircraft-${ac.id}`}
+                    onClick={(e) => {
+                      e.currentTarget.blur();
+                      onSetDeployMode('air');
+                      onSetAircraftType(ac.id);
+                    }}
+                    className={`tactical-btn px-2 py-1 min-h-[40px] flex items-center gap-1.5 leading-tight cursor-pointer shrink-0 ${
+                      selected
+                        ? 'bg-[#214566] text-white px-active-ring'
+                        : affordable
+                        ? 'bg-[#152536] text-slate-200'
+                        : 'bg-[#131d27] text-slate-400 opacity-70'
+                    }`}
+                    style={{ borderColor: selected ? ac.accentHex : '#1a1116' }}
+                  >
+                    <PxAircraftIcon className="w-4 h-4 shrink-0" type={ac.id} />
+                    <div className="flex flex-col items-start">
+                      <span className="text-[10px] font-bold whitespace-nowrap" style={{ color: selected ? ac.accentHex : undefined }}>
+                        {ac.name}
+                      </span>
+                      <span className={`font-num text-[9px] font-bold ${affordable ? 'text-[#feae34]' : 'text-rose-300'}`}>
+                        {ac.cost}{!ac.usesTroops ? ' · آزاد' : ''}
+                      </span>
+                    </div>
+                  </button>
+                );
+              })}
             </div>
+          ) : (
+            <div className="flex flex-col items-center gap-1.5 max-w-[96vw]" data-testid="deploy-bar">
+              {selectedDeployMode === 'air' && (
+                <div
+                  className="tactical-panel pointer-events-auto px-2 py-1 flex flex-wrap items-center justify-center gap-1.5 text-xs"
+                  data-testid="aircraft-bar"
+                >
+                  {AIRCRAFT_LIST.map((ac) => {
+                    const selected = selectedAircraftType === ac.id;
+                    const affordable = player.gold >= ac.cost && (!ac.usesTroops || player.troops >= 16);
+                    return (
+                      <button
+                        key={ac.id}
+                        type="button"
+                        tabIndex={-1}
+                        data-testid={`aircraft-${ac.id}`}
+                        onClick={(e) => {
+                          e.currentTarget.blur();
+                          onSetAircraftType(ac.id);
+                        }}
+                        title={`${ac.name} — ${ac.shortDesc}`}
+                        className={`tactical-btn px-2 py-1 flex items-center gap-1.5 leading-tight cursor-pointer ${
+                          selected
+                            ? 'bg-[#214566] text-white px-active-ring'
+                            : affordable
+                            ? 'bg-[#152536] text-slate-200 hover:bg-[#1e354d]'
+                            : 'bg-[#131d27] text-slate-400 opacity-70'
+                        }`}
+                        style={{ borderColor: selected ? ac.accentHex : '#1a1116' }}
+                      >
+                        <PxAircraftIcon className="w-4 h-4" type={ac.id} />
+                        <div className="flex flex-col items-start">
+                          <span
+                            className="text-[10px] font-bold whitespace-nowrap"
+                            style={{ color: selected ? ac.accentHex : undefined }}
+                          >
+                            {ac.name}
+                          </span>
+                          <span
+                            className={`font-num text-[9px] font-bold ${
+                              affordable ? 'text-[#feae34]' : 'text-rose-300'
+                            }`}
+                          >
+                            {ac.cost}{!ac.usesTroops ? ' · آزاد' : ''}
+                          </span>
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+              <div className="tactical-panel pointer-events-auto px-2.5 py-1.5 flex flex-wrap items-center justify-center gap-2 text-xs">
+                {DEPLOY_LIST.map((d) => {
+                  const cost =
+                    d.id === 'ship' && player.ports > 0
+                      ? 0
+                      : d.id === 'air'
+                      ? AIRCRAFT_TYPES[selectedAircraftType].cost
+                      : d.cost;
+                  const needsTroops = d.id !== 'air' || AIRCRAFT_TYPES[selectedAircraftType].usesTroops;
+                  const selected = selectedDeployMode === d.id;
+                  const affordable = player.gold >= cost && (!needsTroops || player.troops >= 16);
+                  return (
+                    <button
+                      key={d.id}
+                      type="button"
+                      tabIndex={-1}
+                      data-testid={`deploy-${d.id}`}
+                      onClick={(e) => {
+                        e.currentTarget.blur();
+                        onSetDeployMode(d.id);
+                      }}
+                      title={`${d.name} — ${d.shortDesc}`}
+                      className={`tactical-btn px-2.5 py-1 flex items-center gap-2 leading-tight cursor-pointer ${
+                        selected
+                          ? 'bg-[#214566] text-white px-active-ring'
+                          : affordable
+                          ? 'bg-[#152536] text-slate-200 hover:bg-[#1e354d]'
+                          : 'bg-[#131d27] text-slate-400 opacity-70'
+                      }`}
+                      style={{ borderColor: selected ? d.accentHex : '#1a1116' }}
+                    >
+                      {d.id === 'air' ? (
+                        <PxPlane className="w-4 h-4" color={d.accentHex} />
+                      ) : d.id === 'ship' ? (
+                        <PxAnchor className="w-4 h-4" color={d.accentHex} />
+                      ) : (
+                        <PxTank className="w-4 h-4" color={d.accentHex} />
+                      )}
+                      <div className="flex flex-col items-start">
+                        <span
+                          className="text-[11px] font-bold"
+                          style={{ color: selected ? d.accentHex : undefined }}
+                        >
+                          {d.name}
+                        </span>
+                        <span
+                          className={`font-num text-[9px] font-bold ${
+                            affordable ? 'text-[#feae34]' : 'text-rose-300'
+                          }`}
+                        >
+                          {cost === 0 ? 'رایگان' : `${cost}`}
+                        </span>
+                      </div>
+                    </button>
+                  );
+                })}
+                <span className="text-[10px] text-slate-200 hidden md:inline mr-1">
+                  {selectedDeployMode === 'air'
+                    ? AIRCRAFT_TYPES[selectedAircraftType].shortDesc
+                    : DEPLOY_MODES[selectedDeployMode].shortDesc}
+                </span>
+              </div>
+            </div>
+          )
+        ) : activeTool === 'wall' && isMobile ? (
+          <div className="tactical-panel pointer-events-auto px-2 py-1 flex items-center gap-1.5 text-[11px]">
+            <button
+              type="button"
+              tabIndex={-1}
+              onClick={() => wallEraseMode && onToggleWallErase()}
+              className={`tactical-btn min-h-[40px] px-3 py-1.5 font-bold cursor-pointer ${
+                !wallEraseMode ? 'bg-[#008fd0] text-white px-active-ring' : 'bg-[#152536] text-slate-300'
+              }`}
+            >
+              ساخت دیوار ({WALL_COST})
+            </button>
+            <button
+              type="button"
+              tabIndex={-1}
+              onClick={() => !wallEraseMode && onToggleWallErase()}
+              className={`tactical-btn min-h-[40px] px-3 py-1.5 font-bold cursor-pointer ${
+                wallEraseMode ? 'bg-[#e43b44] text-white px-active-ring' : 'bg-[#152536] text-slate-300'
+              }`}
+            >
+              حذف دیوار
+            </button>
+          </div>
+        ) : activeTool === 'garrison' && isMobile ? (
+          <div className="tactical-panel pointer-events-auto px-2 py-1 flex items-center gap-1.5 text-[11px]">
+            <button
+              type="button"
+              tabIndex={-1}
+              onClick={() => garrisonRecallMode && onToggleGarrisonRecall()}
+              className={`tactical-btn min-h-[40px] px-3 py-1.5 font-bold cursor-pointer ${
+                !garrisonRecallMode ? 'bg-[#008fd0] text-white px-active-ring' : 'bg-[#152536] text-slate-300'
+              }`}
+            >
+              استقرار نیرو
+            </button>
+            <button
+              type="button"
+              tabIndex={-1}
+              onClick={() => !garrisonRecallMode && onToggleGarrisonRecall()}
+              className={`tactical-btn min-h-[40px] px-3 py-1.5 font-bold cursor-pointer ${
+                garrisonRecallMode ? 'bg-[#feae34] text-[#26161d] px-active-ring' : 'bg-[#152536] text-slate-300'
+              }`}
+            >
+              بازگشت نیرو ({garrisonTroops})
+            </button>
           </div>
         ) : (
+          !isMobile &&
           activeToolInfo && (
             <div
               className="px-3 py-0.5 text-[11px] font-semibold text-amber-200 pointer-events-none border-2 border-[#3f2631] stroke-text"
@@ -1295,98 +1781,230 @@ export const Hud: React.FC<HudProps> = ({
           )
         )}
 
-        <div className="tactical-panel pointer-events-auto px-2 py-1.5 flex flex-wrap lg:flex-nowrap items-center justify-center gap-1.5 xl:gap-2 max-w-[99vw]">
-          {/* Attack Ratio Control */}
-          <div className="flex items-center gap-1.5 pl-2 border-l-2 border-[#3f2631] shrink-0">
-            <div className="flex flex-col items-center leading-tight min-w-[44px]">
-              <span className="text-[9px] text-slate-300 font-semibold whitespace-nowrap">نسبت</span>
-              <span
-                className="font-num text-xs font-bold text-[#feae34] leading-tight"
-                data-testid="hud-ratio"
+        {isMobile ? (
+          /* MOBILE CATEGORIZED THUMB DOCK (Zero horizontal scroll, >=36x40px targets, compact height) */
+          <div className="tactical-panel pointer-events-auto w-full px-1.5 py-1.5 flex flex-col gap-1.5">
+            {/* Row 1: Hero Ability + Ratio Presets + 3 Category Tabs */}
+            <div className="flex items-center justify-between gap-1">
+              <button
+                type="button"
+                tabIndex={-1}
+                data-testid="hero-ability-btn"
+                onClick={(e) => {
+                  e.currentTarget.blur();
+                  onTriggerAbility();
+                }}
+                className={`tactical-btn h-10 px-1.5 flex items-center gap-1 cursor-pointer shrink-0 ${
+                  heroCooldown <= 0
+                    ? 'bg-[#264b25] text-white px-ready-flash'
+                    : 'bg-[#15202b] text-slate-300'
+                }`}
+                style={{ borderColor: heroCooldown <= 0 ? hero.accentHex : '#1a1116' }}
               >
-                {Math.round(attackRatio * 100)}%
-              </span>
-            </div>
-            <input
-              type="range"
-              aria-label="نسبت حمله"
-              min={10}
-              max={95}
-              step={5}
-              value={Math.round(attackRatio * 100)}
-              onChange={(e) => onSetRatio(Number(e.target.value) / 100)}
-              className="ratio-slider w-16 xl:w-20"
-            />
-            <div className="hidden xl:flex items-center gap-1">
-              {[0.25, 0.5, 0.75].map((r) => (
+                <HeroPortrait heroId={heroId} className="w-5 h-5 border border-[#3f2631] shrink-0" />
+                <span
+                  className={`text-[10px] font-bold leading-none whitespace-nowrap ${
+                    heroCooldown <= 0 ? 'text-[#63c74d]' : 'font-num text-[#7dd3fc]'
+                  }`}
+                  data-testid="hero-ability-cd"
+                >
+                  {heroCooldown <= 0 ? 'قدرت' : `${Math.ceil(heroCooldown)}s`}
+                </span>
+              </button>
+
+              <div className="flex items-center gap-0.5 shrink-0">
                 <button
-                  key={r}
+                  type="button"
+                  tabIndex={-1}
+                  data-testid="hud-ratio"
+                  title="تغییر نسبت نیرو"
+                  onClick={(e) => {
+                    e.currentTarget.blur();
+                    const steps = [0.25, 0.5, 0.75, 0.95];
+                    const next = steps.find((s) => s > attackRatio + 0.03) ?? steps[0];
+                    onSetRatio(next);
+                  }}
+                  className={`tactical-btn min-w-[36px] h-10 px-1 font-num text-[10px] font-bold flex items-center justify-center cursor-pointer ${
+                    attackRatio >= 0.9
+                      ? 'bg-[#e43b44] text-white'
+                      : 'bg-[#15202b] text-[#feae34]'
+                  }`}
+                >
+                  {Math.round(attackRatio * 100)}%
+                </button>
+                {[0.25, 0.5, 0.75].map((r) => (
+                  <button
+                    key={r}
+                    type="button"
+                    tabIndex={-1}
+                    onClick={(e) => {
+                      e.currentTarget.blur();
+                      onSetRatio(r);
+                    }}
+                    className={`tactical-btn min-w-[36px] h-10 px-1 text-[10px] font-num font-bold cursor-pointer ${
+                      Math.abs(attackRatio - r) < 0.04
+                        ? 'bg-[#feae34] text-[#26161d]'
+                        : 'bg-[#152536] text-slate-300'
+                    }`}
+                  >
+                    {Math.round(r * 100)}
+                  </button>
+                ))}
+              </div>
+
+              <div className="flex items-center gap-0.5 shrink-0">
+                {(
+                  [
+                    { id: 'combat', label: 'رزم' },
+                    { id: 'build', label: 'ساخت' },
+                    { id: 'tactic', label: 'تاکتیک' },
+                  ] as const
+                ).map((tab) => (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    tabIndex={-1}
+                    data-testid={`mobile-tab-${tab.id}`}
+                    onClick={(e) => {
+                      e.currentTarget.blur();
+                      setMobileTab(tab.id);
+                    }}
+                    className={`tactical-btn min-w-[38px] min-[390px]:min-w-[42px] h-10 px-1.5 text-[10px] font-extrabold cursor-pointer ${
+                      mobileTab === tab.id
+                        ? 'bg-[#008fd0] text-white px-active-ring'
+                        : 'bg-[#152536] text-slate-300'
+                    }`}
+                  >
+                    {tab.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {/* Row 2: Active Category Tools Grid (No Scrollbar) */}
+            {mobileTab === 'combat' ? (
+              <div className="grid grid-cols-5 gap-1">
+                {mobileCombatTools.map((t) => renderToolBtn(t, true))}
+              </div>
+            ) : mobileTab === 'build' ? (
+              <div className="grid grid-cols-6 gap-1">
+                {buildTools.map((t) => renderToolBtn(t, true))}
+              </div>
+            ) : (
+              <div className="grid grid-cols-3 gap-1.5">
+                {tacticTools.map((t) => renderToolBtn(t, true))}
+                <button
                   type="button"
                   tabIndex={-1}
                   onClick={(e) => {
                     e.currentTarget.blur();
-                    onSetRatio(r);
+                    setShowStandings(true);
+                    setShowTech(false);
+                    setShowChat(false);
                   }}
-                  className={`tactical-btn px-1.5 py-1 text-[10px] font-num font-bold cursor-pointer ${
-                    Math.abs(attackRatio - r) < 0.03
-                      ? 'bg-[#feae34] text-[#26161d]'
-                      : 'bg-[#1b2f43] text-slate-200 hover:bg-[#24405a]'
-                  }`}
+                  className="tactical-btn w-full min-h-[48px] px-1 py-1 flex flex-col items-center justify-center bg-[#1b2f43] text-slate-100 cursor-pointer"
                 >
-                  {Math.round(r * 100)}%
+                  <PxUsers className="w-5 h-5" />
+                  <span className="text-[10px] font-bold leading-tight mt-0.5">دیپلماسی</span>
+                  <span className="text-[9px] text-sky-300 leading-none mt-0.5">اتحاد</span>
                 </button>
-              ))}
+              </div>
+            )}
+          </div>
+        ) : (
+          <div className="tactical-panel pointer-events-auto px-2 py-1.5 flex flex-wrap lg:flex-nowrap items-center justify-center gap-1.5 xl:gap-2 max-w-[99vw]">
+            {/* Attack Ratio Control */}
+            <div className="flex items-center gap-1.5 pl-2 border-l-2 border-[#3f2631] shrink-0">
+              <div className="flex flex-col items-center leading-tight min-w-[44px]">
+                <span className="text-[9px] text-slate-300 font-semibold whitespace-nowrap">نسبت</span>
+                <span
+                  className="font-num text-xs font-bold text-[#feae34] leading-tight"
+                  data-testid="hud-ratio"
+                >
+                  {Math.round(attackRatio * 100)}%
+                </span>
+              </div>
+              <input
+                type="range"
+                aria-label="نسبت حمله"
+                min={10}
+                max={95}
+                step={5}
+                value={Math.round(attackRatio * 100)}
+                onChange={(e) => onSetRatio(Number(e.target.value) / 100)}
+                className="ratio-slider w-16 xl:w-20"
+              />
+              <div className="hidden xl:flex items-center gap-1">
+                {[0.25, 0.5, 0.75].map((r) => (
+                  <button
+                    key={r}
+                    type="button"
+                    tabIndex={-1}
+                    onClick={(e) => {
+                      e.currentTarget.blur();
+                      onSetRatio(r);
+                    }}
+                    className={`tactical-btn px-1.5 py-1 text-[10px] font-num font-bold cursor-pointer ${
+                      Math.abs(attackRatio - r) < 0.03
+                        ? 'bg-[#feae34] text-[#26161d]'
+                        : 'bg-[#1b2f43] text-slate-200 hover:bg-[#24405a]'
+                    }`}
+                  >
+                    {Math.round(r * 100)}%
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {/* Grouped Pixel Command Buttons (padded so active golden rings & drop shadows never clip) */}
+            <div className="flex items-center gap-1 overflow-x-auto max-w-full py-1 px-1">
+              {actionTools.map((t) => renderToolBtn(t, false))}
+              <div className="w-0.5 h-10 bg-[#3f2631] mx-0.5 shrink-0" />
+              {buildTools.map((t) => renderToolBtn(t, false))}
+              <div className="w-0.5 h-10 bg-[#3f2631] mx-0.5 shrink-0" />
+              {tacticTools.map((t) => renderToolBtn(t, false))}
+
+              {/* Active Hero Ability Pedestal */}
+              <div className="w-0.5 h-10 bg-[#3f2631] mx-0.5 shrink-0" />
+              <button
+                type="button"
+                tabIndex={-1}
+                data-testid="hero-ability-btn"
+                onClick={(e) => {
+                  e.currentTarget.blur();
+                  onTriggerAbility();
+                }}
+                title={`${hero.abilityName} [V] — ${hero.abilityDesc}`}
+                className={`tactical-btn relative flex flex-col items-center justify-center min-w-[62px] xl:min-w-[72px] px-1.5 py-1 cursor-pointer shrink-0 ${
+                  heroCooldown <= 0
+                    ? 'bg-[#264b25] hover:bg-[#31602f] text-white px-ready-flash'
+                    : 'bg-[#15202b] text-slate-300 opacity-90'
+                }`}
+                style={{
+                  borderColor: heroCooldown <= 0 ? hero.accentHex : '#1a1116',
+                }}
+              >
+                <span className="px-keycap absolute top-0.5 right-0.5 px-1 py-[1px] text-[9px] font-bold">
+                  V
+                </span>
+                <div className="w-6 h-6 flex items-center justify-center mt-0.5">
+                  <HeroPortrait heroId={heroId} className="w-6 h-6 border border-[#3f2631]" />
+                </div>
+                <span className="text-[10px] font-bold leading-tight whitespace-nowrap mt-0.5">
+                  {hero.abilityName}
+                </span>
+                <span
+                  className={`text-[10px] font-bold leading-none mt-0.5 whitespace-nowrap ${
+                    heroCooldown <= 0 ? 'text-[#63c74d]' : 'font-num text-[#7dd3fc]'
+                  }`}
+                  data-testid="hero-ability-cd"
+                >
+                  {heroCooldown <= 0 ? 'آماده' : `${Math.ceil(heroCooldown)}s`}
+                </span>
+              </button>
             </div>
           </div>
-
-          {/* Grouped Pixel Command Buttons (padded so active golden rings & drop shadows never clip) */}
-          <div className="flex items-center gap-1 overflow-x-auto max-w-full py-1 px-1">
-            {actionTools.map(renderToolBtn)}
-            <div className="w-0.5 h-10 bg-[#3f2631] mx-0.5 shrink-0" />
-            {buildTools.map(renderToolBtn)}
-            <div className="w-0.5 h-10 bg-[#3f2631] mx-0.5 shrink-0" />
-            {tacticTools.map(renderToolBtn)}
-
-            {/* Active Hero Ability Pedestal */}
-            <div className="w-0.5 h-10 bg-[#3f2631] mx-0.5 shrink-0" />
-            <button
-              type="button"
-              tabIndex={-1}
-              data-testid="hero-ability-btn"
-              onClick={(e) => {
-                e.currentTarget.blur();
-                onTriggerAbility();
-              }}
-              title={`${hero.abilityName} [V] — ${hero.abilityDesc}`}
-              className={`tactical-btn relative flex flex-col items-center justify-center min-w-[62px] xl:min-w-[72px] px-1.5 py-1 cursor-pointer shrink-0 ${
-                heroCooldown <= 0
-                  ? 'bg-[#264b25] hover:bg-[#31602f] text-white px-ready-flash'
-                  : 'bg-[#15202b] text-slate-300 opacity-90'
-              }`}
-              style={{
-                borderColor: heroCooldown <= 0 ? hero.accentHex : '#1a1116',
-              }}
-            >
-              <span className="px-keycap absolute top-0.5 right-0.5 px-1 py-[1px] text-[9px] font-bold">
-                V
-              </span>
-              <div className="w-6 h-6 flex items-center justify-center mt-0.5">
-                <HeroPortrait heroId={heroId} className="w-6 h-6 border border-[#3f2631]" />
-              </div>
-              <span className="text-[10px] font-bold leading-tight whitespace-nowrap mt-0.5">
-                {hero.abilityName}
-              </span>
-              <span
-                className={`text-[10px] font-bold leading-none mt-0.5 whitespace-nowrap ${
-                  heroCooldown <= 0 ? 'text-[#63c74d]' : 'font-num text-[#7dd3fc]'
-                }`}
-                data-testid="hero-ability-cd"
-              >
-                {heroCooldown <= 0 ? 'آماده' : `${Math.ceil(heroCooldown)}s`}
-              </span>
-            </button>
-          </div>
-        </div>
+        )}
       </div>
     </div>
   );

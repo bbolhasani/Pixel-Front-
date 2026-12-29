@@ -42,8 +42,8 @@ export const StatusModals: React.FC<ModalProps> = ({
   const peakShare = totalLandTiles > 0 ? (player.peakTiles / totalLandTiles) * 100 : 0;
 
   return (
-    <div className="fixed inset-0 z-30 flex items-center justify-center p-4 pixel-scrim">
-      <div className="tactical-panel pixel-rivets w-full max-w-md p-6 flex flex-col items-center text-center gap-4">
+    <div className="fixed inset-0 z-30 flex items-center justify-center p-3 sm:p-4 pixel-scrim">
+      <div className="tactical-panel pixel-rivets w-full max-w-md max-h-[92dvh] overflow-y-auto px-scroll p-4 sm:p-6 flex flex-col items-center text-center gap-3.5 sm:gap-4">
         {phase === 'paused' && (
           <>
             <div className="pixel-inset w-14 h-14 flex items-center justify-center">
@@ -114,7 +114,7 @@ export const StatusModals: React.FC<ModalProps> = ({
             </div>
 
             {/* Primary Stats */}
-            <div className="w-full grid grid-cols-4 gap-2">
+            <div className="w-full grid grid-cols-2 sm:grid-cols-4 gap-2">
               <div className="pixel-inset p-2">
                 <div className="text-[10px] text-slate-300">زمان</div>
                 <div className="font-num text-xs font-bold text-white mt-0.5">

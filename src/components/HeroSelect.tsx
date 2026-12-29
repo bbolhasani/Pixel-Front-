@@ -40,17 +40,17 @@ export const HeroSelect: React.FC<HeroSelectProps> = ({
   const activeHero = HERO_LIST.find((h) => h.id === selectedHero) ?? HERO_LIST[0];
 
   return (
-    <div className="fixed inset-0 z-20 flex flex-col items-center justify-center p-3 sm:p-5 pointer-events-none">
+    <div className="fixed inset-0 z-20 flex flex-col items-center justify-center p-2 sm:p-5 pointer-events-none">
       <div className="fixed inset-0 -z-10 pointer-events-none pixel-scrim" />
 
-      <div className="tactical-panel pixel-rivets pointer-events-auto w-full max-w-5xl p-4 sm:p-5 flex flex-col gap-3.5 max-h-[95vh] overflow-y-auto px-scroll">
+      <div className="tactical-panel pixel-rivets pointer-events-auto w-full max-w-5xl p-3 sm:p-5 flex flex-col gap-3 max-h-[94dvh] overflow-hidden">
         {/* Header */}
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b-2 border-[#3f2631] pb-2.5">
+        <div className="flex items-center justify-between gap-2 border-b-2 border-[#3f2631] pb-2 shrink-0">
           <div>
-            <h2 className="text-2xl sm:text-3xl font-extrabold text-white stroke-text leading-tight">
+            <h2 className="text-lg sm:text-3xl font-extrabold text-white stroke-text leading-tight">
               انتخاب فرمانده
             </h2>
-            <p className="text-xs text-sky-200/90 mt-1 flex items-center gap-1.5 flex-wrap">
+            <p className="hidden sm:flex text-xs text-sky-200/90 mt-1 items-center gap-1.5 flex-wrap">
               <span>قدرت ویژه هر فرمانده با کلید</span>
               <kbd className="px-keycap px-1.5 py-0.5 text-[10px] font-bold">V</kbd>
               <span>در میدان نبرد فعال می‌شود.</span>
@@ -59,14 +59,14 @@ export const HeroSelect: React.FC<HeroSelectProps> = ({
           <button
             type="button"
             onClick={onBack}
-            className="tactical-btn bg-[#152536] hover:bg-[#1e354d] text-slate-100 text-xs font-bold px-4 py-2 cursor-pointer whitespace-nowrap self-start sm:self-auto"
+            className="tactical-btn bg-[#152536] hover:bg-[#1e354d] text-slate-100 text-xs font-bold px-3 sm:px-4 py-2 min-h-[40px] cursor-pointer whitespace-nowrap shrink-0"
           >
-            بازگشت به منو
+            بازگشت
           </button>
         </div>
 
         {/* Hero Cards Grid */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-2 sm:gap-3 flex-1 min-h-0 overflow-y-auto px-scroll py-1">
           {HERO_LIST.map((hero) => {
             const active = hero.id === selectedHero;
             const badgeUrl = getHeroBadgeImg(hero.spriteIcon);
@@ -78,7 +78,7 @@ export const HeroSelect: React.FC<HeroSelectProps> = ({
                 aria-pressed={active}
                 onClick={() => onSelect(hero.id)}
                 data-hero-card={hero.id}
-                className={`tactical-btn text-right p-2.5 flex flex-col gap-2 cursor-pointer ${
+                className={`tactical-btn text-right p-2 sm:p-2.5 flex flex-col gap-1.5 sm:gap-2 cursor-pointer ${
                   active
                     ? 'bg-[#1c4266] text-white px-active-ring'
                     : 'bg-[#142333] text-slate-200 hover:bg-[#1b3045]'
@@ -89,7 +89,7 @@ export const HeroSelect: React.FC<HeroSelectProps> = ({
               >
                 {/* Framed 16-bit Commander Portrait */}
                 <div
-                  className="pixel-inset w-full h-32 sm:h-36 relative overflow-hidden"
+                  className="pixel-inset w-full h-24 sm:h-36 relative overflow-hidden"
                   style={{
                     borderColor: active ? hero.accentHex : '#3f2631',
                   }}
@@ -181,15 +181,15 @@ export const HeroSelect: React.FC<HeroSelectProps> = ({
           })}
         </div>
 
-        {/* Confirm Bar */}
-        <div className="flex flex-col sm:flex-row items-center justify-between gap-3 pt-1.5 border-t-2 border-[#3f2631]">
-          <div className="flex items-center gap-2.5 text-xs text-slate-200">
+        {/* Confirm Bar (Sticky Footer on Mobile) */}
+        <div className="flex flex-col sm:flex-row items-center justify-between gap-2 sm:gap-3 pt-2 border-t-2 border-[#3f2631] shrink-0">
+          <div className="flex items-center gap-2 text-xs text-slate-200 w-full sm:w-auto">
             <HeroPortrait
               heroId={activeHero.id}
-              className="w-9 h-9 border-2 shrink-0"
+              className="w-8 h-8 sm:w-9 sm:h-9 border-2 shrink-0"
             />
-            <div>
-              <span>فرمانده انتخابی: </span>
+            <div className="truncate">
+              <span>فرمانده: </span>
               <strong className="font-extrabold" style={{ color: activeHero.accentHex }}>
                 {activeHero.name}
               </strong>{' '}
@@ -201,7 +201,7 @@ export const HeroSelect: React.FC<HeroSelectProps> = ({
             type="button"
             data-start="true"
             onClick={onStart}
-            className="tactical-btn w-full sm:w-auto min-w-[220px] bg-[#63c74d] hover:bg-[#72d65c] text-[#11240e] font-extrabold text-base py-2.5 px-8 cursor-pointer whitespace-nowrap"
+            className="tactical-btn w-full sm:w-auto min-w-[200px] min-h-[44px] bg-[#63c74d] hover:bg-[#72d65c] text-[#11240e] font-extrabold text-base py-2.5 px-8 cursor-pointer whitespace-nowrap"
           >
             ورود به نبرد
           </button>

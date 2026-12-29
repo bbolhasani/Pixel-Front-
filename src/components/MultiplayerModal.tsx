@@ -116,10 +116,10 @@ export const MultiplayerModal: React.FC<MultiplayerModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-40 flex items-center justify-center p-3 sm:p-5 pixel-scrim"
+      className="fixed inset-0 z-40 flex items-center justify-center p-2.5 sm:p-5 pixel-scrim"
       data-testid="multiplayer-modal"
     >
-      <div className="tactical-panel pixel-rivets w-full max-w-lg p-4 sm:p-5 flex flex-col gap-3.5 max-h-[92vh] overflow-y-auto px-scroll text-right">
+      <div className="tactical-panel pixel-rivets w-full max-w-lg p-3.5 sm:p-5 flex flex-col gap-3 sm:gap-3.5 max-h-[92dvh] overflow-y-auto px-scroll text-right">
         {/* Header */}
         <div className="flex items-center justify-between border-b-2 border-[#3f2631] pb-2.5">
           <div className="flex items-center gap-2.5">
@@ -156,7 +156,7 @@ export const MultiplayerModal: React.FC<MultiplayerModalProps> = ({
               type="button"
               onClick={onClose}
               aria-label="بستن"
-              className="tactical-btn w-8 h-8 flex items-center justify-center bg-[#1b2f43] text-slate-200 hover:bg-[#274058] cursor-pointer"
+              className="tactical-btn w-10 h-10 sm:w-8 sm:h-8 flex items-center justify-center bg-[#1b2f43] text-slate-200 hover:bg-[#274058] cursor-pointer"
             >
               <X className="w-4 h-4" />
             </button>

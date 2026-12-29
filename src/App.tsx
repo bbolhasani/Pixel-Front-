@@ -51,6 +51,10 @@ export default function App() {
     paintingWall: false,
     lastWallKey: '',
   });
+  const pointersRef = useRef<Map<number, { x: number; y: number }>>(new Map());
+  const pinchRef = useRef<{ dist: number; midX: number; midY: number } | null>(null);
+  const hadMultiTouchRef = useRef<boolean>(false);
+  const lastSizeRef = useRef<{ w: number; h: number }>({ w: 0, h: 0 });
   const keysRef = useRef<Set<string>>(new Set());
 
   const [snapshot, setSnapshot] = useState<GameSnapshot | null>(null);
@@ -62,6 +66,18 @@ export default function App() {
   const [mpError, setMpError] = useState<string | null>(null);
   const [networkInfo, setNetworkInfo] = useState<NetworkInfo | null>(null);
   const [chatMessages, setChatMessages] = useState<ChatMessage[]>([]);
+  const [wallEraseMode, setWallEraseMode] = useState(false);
+  const [garrisonRecallMode, setGarrisonRecallMode] = useState(false);
+  const wallEraseRef = useRef(false);
+  const garrisonRecallRef = useRef(false);
+
+  useEffect(() => {
+    wallEraseRef.current = wallEraseMode;
+  }, [wallEraseMode]);
+
+  useEffect(() => {
+    garrisonRecallRef.current = garrisonRecallMode;
+  }, [garrisonRecallMode]);
 
   useEffect(() => {
     if (rendererRef.current) {
@@ -153,7 +169,7 @@ export default function App() {
         engine.applySyncPayload(payload.sync);
         setShowMpModal(false);
         setMpError(null);
-        renderer.fitMapToView();
+        renderer.focusMatchStart();
         setSnapshot(engine.getSnapshot());
       },
       onGameSync: (sync) => {
@@ -185,7 +201,7 @@ export default function App() {
       document.body.dataset.state = 'title';
     } else if (params.get('autostart') === '1') {
       engine.startGame();
-      renderer.fitMapToView();
+      renderer.focusMatchStart();
     } else {
       document.body.dataset.state = 'title';
     }
@@ -206,13 +222,20 @@ export default function App() {
         // Fallback flat shapes remain playable if atlas fails
       });
 
-    // ResizeObserver for crisp viewport scaling
+    // ResizeObserver for crisp viewport scaling (preserves user zoom/pan during mobile bar jitter)
     const ro = new ResizeObserver((entries) => {
       for (const entry of entries) {
         const w = Math.round(entry.contentRect.width);
         const h = Math.round(entry.contentRect.height);
+        const prev = lastSizeRef.current;
+        const orientationChanged =
+          prev.w === 0 || Math.abs(prev.w - w) > 80 || (prev.w > prev.h) !== (w > h);
+        lastSizeRef.current = { w, h };
         renderer.resize(w, h);
-        renderer.fitMapToView();
+        if (orientationChanged) {
+          if (engine.phase === 'playing') renderer.focusMatchStart();
+          else renderer.fitMapToView();
+        }
       }
     });
     ro.observe(canvas);
@@ -230,7 +253,7 @@ export default function App() {
         if (document.querySelector('[data-testid="multiplayer-modal"]')) return;
         e.preventDefault();
         engine.startGame();
-        renderer.fitMapToView();
+        renderer.focusMatchStart();
         setSnapshot(engine.getSnapshot());
         return;
       }
@@ -356,6 +379,14 @@ export default function App() {
     const key = `${tile.x},${tile.y}`;
     if (dragRef.current.lastWallKey === key) return;
     dragRef.current.lastWallKey = key;
+    if (wallEraseRef.current) {
+      if (engine.isMultiplayer && mp) {
+        mp.sendAction({ type: 'removeWall', tx: tile.x, ty: tile.y });
+      } else if (engine.removeWall(engine.localFactionId, tile.x, tile.y)) {
+        setSnapshot(engine.getSnapshot());
+      }
+      return;
+    }
     if (engine.isMultiplayer && mp) {
       mp.sendAction({ type: 'wall', tx: tile.x, ty: tile.y });
     } else {
@@ -364,8 +395,30 @@ export default function App() {
     }
   };
 
+  const getPinchMetrics = () => {
+    const pts = Array.from(pointersRef.current.values());
+    if (pts.length < 2) return null;
+    const a = pts[0];
+    const b = pts[1];
+    return {
+      dist: Math.hypot(b.x - a.x, b.y - a.y),
+      midX: (a.x + b.x) / 2,
+      midY: (a.y + b.y) / 2,
+    };
+  };
+
   const handlePointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
     const engine = engineRef.current;
+    pointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+
+    if (pointersRef.current.size >= 2) {
+      hadMultiTouchRef.current = true;
+      dragRef.current.active = false;
+      dragRef.current.paintingWall = false;
+      pinchRef.current = getPinchMetrics();
+      return;
+    }
+
     const paintingWall = Boolean(
       e.button === 0 && engine && engine.phase === 'playing' && engine.activeTool === 'wall' && !e.altKey
     );
@@ -387,8 +440,31 @@ export default function App() {
     const engine = engineRef.current;
     if (!renderer || !engine) return;
 
-    const tile = renderer.screenToTile(e.clientX, e.clientY);
-    engine.hoverTile = tile;
+    if (pointersRef.current.has(e.pointerId)) {
+      pointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    }
+
+    if (pointersRef.current.size >= 2) {
+      const next = getPinchMetrics();
+      const prev = pinchRef.current;
+      if (next && prev) {
+        const dx = next.midX - prev.midX;
+        const dy = next.midY - prev.midY;
+        if (dx !== 0 || dy !== 0) {
+          renderer.panBy(dx, dy);
+        }
+        if (prev.dist > 10 && next.dist > 10) {
+          renderer.zoomBy(next.dist / prev.dist, next.midX, next.midY);
+        }
+      }
+      pinchRef.current = next;
+      return;
+    }
+
+    if (e.pointerType !== 'touch') {
+      const tile = renderer.screenToTile(e.clientX, e.clientY);
+      engine.hoverTile = tile;
+    }
 
     if (dragRef.current.active) {
       if (dragRef.current.paintingWall) {
@@ -398,7 +474,8 @@ export default function App() {
       }
       const dx = e.clientX - dragRef.current.lastX;
       const dy = e.clientY - dragRef.current.lastY;
-      if (Math.hypot(dx, dy) > 6 || dragRef.current.moved) {
+      const panThreshold = e.pointerType === 'touch' ? 9 : 6;
+      if (Math.hypot(dx, dy) > panThreshold || dragRef.current.moved) {
         dragRef.current.moved = true;
         renderer.panBy(dx, dy);
         dragRef.current.lastX = e.clientX;
@@ -407,17 +484,31 @@ export default function App() {
     }
   };
 
+  const cleanupPointer = (pointerId: number) => {
+    pointersRef.current.delete(pointerId);
+    if (pointersRef.current.size < 2) {
+      pinchRef.current = null;
+    }
+    if (pointersRef.current.size === 0) {
+      const wasMulti = hadMultiTouchRef.current;
+      hadMultiTouchRef.current = false;
+      return wasMulti;
+    }
+    return true;
+  };
+
   const handlePointerUp = (e: React.PointerEvent<HTMLCanvasElement>) => {
     const renderer = rendererRef.current;
     const engine = engineRef.current;
     const mp = mpRef.current;
+    const wasMultiGesture = cleanupPointer(e.pointerId);
     const wasMoved = dragRef.current.moved;
     const wasPaintingWall = dragRef.current.paintingWall;
     dragRef.current.active = false;
     dragRef.current.moved = false;
     dragRef.current.paintingWall = false;
     dragRef.current.lastWallKey = '';
-    if (wasPaintingWall) return;
+    if (wasPaintingWall || wasMultiGesture) return;
 
     if (!wasMoved && e.button === 0 && renderer && engine && engine.phase === 'playing') {
       const tile = renderer.screenToTile(e.clientX, e.clientY);
@@ -450,7 +541,11 @@ export default function App() {
             aircraftType: engine.selectedDeployMode === 'air' ? engine.selectedAircraftType : undefined,
           });
         } else if (engine.activeTool === 'garrison') {
-          mp.sendAction({ type: 'garrison', tx: tile.x, ty: tile.y, ratio: engine.attackRatio });
+          if (garrisonRecallRef.current) {
+            mp.sendAction({ type: 'recallGarrison', tx: tile.x, ty: tile.y });
+          } else {
+            mp.sendAction({ type: 'garrison', tx: tile.x, ty: tile.y, ratio: engine.attackRatio });
+          }
         } else if (engine.activeTool === 'missile') {
           mp.sendAction({
             type: 'missile',
@@ -465,7 +560,7 @@ export default function App() {
             mp.sendAction({ type: 'ally', targetId: targetTile.owner });
           }
         } else if (engine.activeTool === 'wall') {
-          mp.sendAction({ type: 'wall', tx: tile.x, ty: tile.y });
+          mp.sendAction({ type: wallEraseRef.current ? 'removeWall' : 'wall', tx: tile.x, ty: tile.y });
         } else {
           mp.sendAction({
             type: 'build',
@@ -478,7 +573,13 @@ export default function App() {
         return;
       }
 
-      if (e.shiftKey && engine.activeTool === 'attack') {
+      if (engine.activeTool === 'garrison' && garrisonRecallRef.current) {
+        if (engine.recallGarrison(tile.x, tile.y)) sound.playBuild();
+        else sound.playError();
+      } else if (engine.activeTool === 'wall' && wallEraseRef.current) {
+        if (engine.removeWall(engine.localFactionId, tile.x, tile.y)) sound.playBuild();
+        else sound.playError();
+      } else if (e.shiftKey && engine.activeTool === 'attack') {
         engine.launchAttack(engine.localFactionId, tile.x, tile.y, Math.max(0.55, engine.attackRatio));
         sound.playAttack();
       } else {
@@ -517,7 +618,7 @@ export default function App() {
     if (!engine || !renderer) return;
     (document.activeElement as HTMLElement | null)?.blur?.();
     engine.startGame();
-    renderer.fitMapToView();
+    renderer.focusMatchStart();
     setSnapshot(engine.getSnapshot());
   };
 
@@ -531,7 +632,7 @@ export default function App() {
     }
     (document.activeElement as HTMLElement | null)?.blur?.();
     engine.restartGame();
-    renderer.fitMapToView();
+    renderer.focusMatchStart();
     setSnapshot(engine.getSnapshot());
   };
 
@@ -614,6 +715,8 @@ export default function App() {
   };
 
   const handleSetTool = (tool: ToolMode) => {
+    if (tool !== 'wall') setWallEraseMode(false);
+    if (tool !== 'garrison') setGarrisonRecallMode(false);
     engineRef.current?.setTool(tool);
     if (engineRef.current) setSnapshot(engineRef.current.getSnapshot());
   };
@@ -714,6 +817,26 @@ export default function App() {
     rendererRef.current?.fitMapToView();
   };
 
+  const handleZoomIn = () => {
+    const renderer = rendererRef.current;
+    if (!renderer) return;
+    renderer.zoomBy(1.28, renderer.viewW / 2, renderer.viewH / 2);
+  };
+
+  const handleZoomOut = () => {
+    const renderer = rendererRef.current;
+    if (!renderer) return;
+    renderer.zoomBy(0.78, renderer.viewW / 2, renderer.viewH / 2);
+  };
+
+  const handleCenterHq = () => {
+    const renderer = rendererRef.current;
+    const engine = engineRef.current;
+    if (!renderer || !engine) return;
+    const hq = engine.factions[engine.localFactionId];
+    if (hq) renderer.centerOnTile(hq.hqX, hq.hqY);
+  };
+
   return (
     <main className="relative w-full h-full overflow-hidden bg-[#206896]">
       <canvas
@@ -722,8 +845,15 @@ export default function App() {
         onPointerDown={handlePointerDown}
         onPointerMove={handlePointerMove}
         onPointerUp={handlePointerUp}
-        onPointerLeave={() => {
+        onPointerCancel={(e) => {
+          cleanupPointer(e.pointerId);
           dragRef.current.active = false;
+          dragRef.current.paintingWall = false;
+        }}
+        onPointerLeave={(e) => {
+          cleanupPointer(e.pointerId);
+          dragRef.current.active = false;
+          dragRef.current.paintingWall = false;
           if (engineRef.current) engineRef.current.hoverTile = null;
         }}
         onWheel={handleWheel}
@@ -754,7 +884,7 @@ export default function App() {
             setSnapshot(engine.getSnapshot());
           }
         }}
-        className="block w-full h-full pixel-canvas cursor-crosshair"
+        className="block w-full h-full pixel-canvas cursor-crosshair touch-none"
       />
 
       {snapshot && snapshot.phase === 'title' && (
@@ -807,6 +937,13 @@ export default function App() {
           onTogglePause={handleTogglePause}
           onRestart={handleRestart}
           onFitMap={handleFitMap}
+          onZoomIn={handleZoomIn}
+          onZoomOut={handleZoomOut}
+          onCenterHq={handleCenterHq}
+          wallEraseMode={wallEraseMode}
+          onToggleWallErase={() => setWallEraseMode((v) => !v)}
+          garrisonRecallMode={garrisonRecallMode}
+          onToggleGarrisonRecall={() => setGarrisonRecallMode((v) => !v)}
           chatMessages={chatMessages}
           onSendChat={handleSendChat}
           onLeaveMultiplayer={handleLeaveMultiplayer}
