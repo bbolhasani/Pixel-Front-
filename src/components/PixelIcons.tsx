@@ -622,3 +622,38 @@ export const PxAircraftIcon: React.FC<{ className?: string; type: AircraftType }
   return <PxPlane className={className} color="#feae34" />;
 };
 
+export const PxRotateScreen: React.FC<{ className?: string; landscape?: boolean }> = ({
+  className = 'w-4 h-4',
+  landscape = false,
+}) => (
+  <svg {...baseSvg(className)}>
+    {landscape ? (
+      <>
+        {/* Vertical phone silhouette + rotate arrow indicating switch back to portrait */}
+        <rect x="4" y="1" width="8" height="14" fill="#26161d" />
+        <rect x="5" y="2" width="6" height="12" fill="#94a3b8" />
+        <rect x="6" y="3" width="4" height="9" fill="#0f2537" />
+        <rect x="7" y="13" width="2" height="1" fill="#e2e8f0" />
+        {/* Amber curved pixel arrow */}
+        <rect x="1" y="4" width="2" height="5" fill="#feae34" />
+        <rect x="2" y="3" width="2" height="2" fill="#feae34" />
+        <rect x="13" y="6" width="2" height="5" fill="#feae34" />
+        <rect x="12" y="10" width="2" height="2" fill="#feae34" />
+      </>
+    ) : (
+      <>
+        {/* Horizontal landscape screen silhouette + rotate arrow */}
+        <rect x="1" y="4" width="14" height="8" fill="#26161d" />
+        <rect x="2" y="5" width="12" height="6" fill="#94a3b8" />
+        <rect x="3" y="6" width="9" height="4" fill="#0f2537" />
+        <rect x="13" y="7" width="1" height="2" fill="#e2e8f0" />
+        {/* Amber curved pixel arrow */}
+        <rect x="4" y="1" width="5" height="2" fill="#feae34" />
+        <rect x="8" y="2" width="2" height="2" fill="#feae34" />
+        <rect x="6" y="13" width="5" height="2" fill="#feae34" />
+        <rect x="5" y="12" width="2" height="2" fill="#feae34" />
+      </>
+    )}
+  </svg>
+);
+

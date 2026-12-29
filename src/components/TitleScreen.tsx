@@ -1,7 +1,7 @@
 import React from 'react';
 import { DIFFICULTY_OPTIONS, Difficulty, HeroId, MAP_OPTIONS, MapId } from '../game/types';
 import { HeroPortrait } from './HeroPortrait';
-import { PxCrown, PxMapThumb, PxUsers } from './PixelIcons';
+import { PxCrown, PxMapThumb, PxRotateScreen, PxUsers } from './PixelIcons';
 
 interface TitleScreenProps {
   mapId: MapId;
@@ -18,6 +18,8 @@ interface TitleScreenProps {
   careerRankTitle: string;
   careerWins: number;
   careerWinStreak: number;
+  isLandscape: boolean;
+  onToggleOrientation: () => void;
 }
 
 const KEY_HINTS: Array<{ k: string; label: string }> = [
@@ -44,34 +46,48 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
   careerRankTitle,
   careerWins,
   careerWinStreak,
+  isLandscape,
+  onToggleOrientation,
 }) => {
   return (
     <div className="fixed inset-0 z-20 overflow-y-auto px-scroll pixel-scrim">
       <div className="min-h-full w-full flex flex-col items-center justify-between gap-3 p-3 sm:p-6">
-        {/* Top quiet unboxed career rank bar */}
-        <div className="w-full max-w-4xl flex items-center justify-center sm:justify-between gap-4 px-2 text-xs text-slate-100 stroke-text shrink-0">
-          <div className="flex items-center gap-2">
-            <PxCrown className="w-4 h-4" />
-            <span>
+        {/* Top quiet unboxed career rank bar + screen orientation toggle */}
+        <div className="w-full max-w-4xl flex items-center justify-between gap-2 px-1 text-xs text-slate-100 stroke-text shrink-0">
+          <div className="flex items-center gap-2 min-w-0">
+            <PxCrown className="w-4 h-4 shrink-0" />
+            <span className="truncate">
               درجه <strong className="font-num text-[#feae34]">{careerLevel}</strong> · {careerRankTitle}
             </span>
           </div>
-          <div className="hidden sm:flex items-center gap-3 text-[11px] text-slate-200">
-            {careerWins > 0 && (
-              <span>
-                پیروزی: <strong className="font-num text-[#63c74d]">{careerWins}</strong>
-              </span>
-            )}
-            {careerWinStreak > 1 && (
-              <span>
-                برد پیاپی: <strong className="font-num text-[#feae34]">{careerWinStreak}</strong>
-              </span>
-            )}
-            {bestShare > 0 && (
-              <span>
-                رکورد: <strong className="font-num text-sky-300">{Math.round(bestShare)}%</strong>
-              </span>
-            )}
+          <div className="flex items-center gap-2 sm:gap-3 shrink-0">
+            <div className="hidden sm:flex items-center gap-3 text-[11px] text-slate-200">
+              {careerWins > 0 && (
+                <span>
+                  پیروزی: <strong className="font-num text-[#63c74d]">{careerWins}</strong>
+                </span>
+              )}
+              {careerWinStreak > 1 && (
+                <span>
+                  برد پیاپی: <strong className="font-num text-[#feae34]">{careerWinStreak}</strong>
+                </span>
+              )}
+              {bestShare > 0 && (
+                <span>
+                  رکورد: <strong className="font-num text-sky-300">{Math.round(bestShare)}%</strong>
+                </span>
+              )}
+            </div>
+            <button
+              type="button"
+              data-testid="orientation-toggle-btn"
+              onClick={onToggleOrientation}
+              title={isLandscape ? 'تغییر به حالت عمودی' : 'تغییر به حالت افقی'}
+              className="tactical-btn bg-[#152536] hover:bg-[#1e354d] text-slate-100 px-2.5 py-1.5 min-h-[36px] text-[11px] font-bold flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+            >
+              <PxRotateScreen className="w-4 h-4 shrink-0" landscape={isLandscape} />
+              <span>{isLandscape ? 'حالت عمودی' : 'حالت افقی'}</span>
+            </button>
           </div>
         </div>
 

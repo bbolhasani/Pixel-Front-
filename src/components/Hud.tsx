@@ -44,6 +44,7 @@ import {
   PxPin,
   PxPlane,
   PxReset,
+  PxRotateScreen,
   PxShield,
   PxSound,
   PxTank,
@@ -99,6 +100,11 @@ interface HudProps {
   chatMessages: ChatMessage[];
   onSendChat: (text: string) => void;
   onLeaveMultiplayer: () => void;
+  isLandscape: boolean;
+  isRotated90: boolean;
+  viewportWidth: number;
+  viewportHeight: number;
+  onToggleOrientation: () => void;
 }
 
 interface ToolItem {
@@ -150,6 +156,11 @@ export const Hud: React.FC<HudProps> = ({
   chatMessages,
   onSendChat,
   onLeaveMultiplayer,
+  isLandscape,
+  isRotated90,
+  viewportWidth,
+  viewportHeight,
+  onToggleOrientation,
 }) => {
   const [showStandings, setShowStandings] = useState(false);
   const [showTech, setShowTech] = useState(false);
@@ -157,21 +168,10 @@ export const Hud: React.FC<HudProps> = ({
   const [showMobileMap, setShowMobileMap] = useState(false);
   const [mobileTab, setMobileTab] = useState<'combat' | 'build' | 'tactic'>('combat');
   const [chatDraft, setChatDraft] = useState('');
-  const [isMobile, setIsMobile] = useState(() =>
-    typeof window !== 'undefined' ? window.innerWidth < 640 : false
-  );
 
-  useEffect(() => {
-    const mq = window.matchMedia('(max-width: 639px)');
-    const sync = () => setIsMobile(mq.matches || window.innerWidth < 640);
-    sync();
-    mq.addEventListener('change', sync);
-    window.addEventListener('resize', sync);
-    return () => {
-      mq.removeEventListener('change', sync);
-      window.removeEventListener('resize', sync);
-    };
-  }, []);
+  const isMobile = viewportWidth < 640 || viewportHeight < 500;
+  const isShortLandscape = viewportHeight < 480 && viewportWidth > viewportHeight;
+  const isWideDesktop = viewportWidth >= 1280;
 
   useEffect(() => {
     const t = snapshot.activeTool;
@@ -899,6 +899,21 @@ export const Hud: React.FC<HudProps> = ({
             <button
               type="button"
               tabIndex={-1}
+              data-testid="orientation-toggle-btn"
+              onClick={(e) => {
+                e.currentTarget.blur();
+                onToggleOrientation();
+              }}
+              aria-label={isLandscape ? 'تغییر به حالت عمودی' : 'تغییر به حالت افقی'}
+              title={isLandscape ? 'حالت عمودی' : 'حالت افقی'}
+              className="tactical-btn w-8 h-8 sm:w-9 sm:h-9 flex items-center justify-center bg-[#1b2f43] hover:bg-[#24405a] text-slate-100 cursor-pointer"
+            >
+              <PxRotateScreen className="w-4 h-4" landscape={isLandscape} />
+            </button>
+
+            <button
+              type="button"
+              tabIndex={-1}
               onClick={(e) => {
                 e.currentTarget.blur();
                 onToggleMute();
@@ -973,97 +988,117 @@ export const Hud: React.FC<HudProps> = ({
         </div>
       )}
 
-      {/* Mobile / Tablet Floating Camera & Minimap Controls */}
-      <div className="xl:hidden fixed top-[74px] left-1.5 z-20 flex flex-col gap-1 pointer-events-auto">
-        <button
-          type="button"
-          tabIndex={-1}
-          data-testid="mobile-minimap-toggle"
-          onClick={(e) => {
-            e.currentTarget.blur();
-            setShowMobileMap((s) => !s);
-          }}
-          aria-label="نقشه کوچک"
-          title="نمایش نقشه تاکتیکی"
-          className={`tactical-btn w-10 h-10 flex items-center justify-center cursor-pointer ${
-            showMobileMap ? 'bg-[#008fd0] text-white px-active-ring' : 'bg-[#1b2f43] text-slate-100'
+      {/* Mobile / Tablet Floating Camera, Minimap & Orientation Controls */}
+      {!isWideDesktop && (
+        <div
+          className={`fixed top-[74px] left-1.5 z-20 gap-1 pointer-events-auto ${
+            isShortLandscape ? 'grid grid-cols-2' : 'flex flex-col'
           }`}
         >
-          <MapIcon className="w-4 h-4" />
-        </button>
-        <button
-          type="button"
-          tabIndex={-1}
-          data-testid="mobile-zoom-in"
-          onClick={(e) => {
-            e.currentTarget.blur();
-            onZoomIn();
-          }}
-          aria-label="بزرگنمایی"
-          title="بزرگنمایی نقشه"
-          className="tactical-btn w-10 h-10 flex items-center justify-center bg-[#1b2f43] text-slate-100 cursor-pointer"
-        >
-          <Plus className="w-4 h-4" />
-        </button>
-        <button
-          type="button"
-          tabIndex={-1}
-          data-testid="mobile-zoom-out"
-          onClick={(e) => {
-            e.currentTarget.blur();
-            onZoomOut();
-          }}
-          aria-label="کوچک‌نمایی"
-          title="کوچک‌نمایی نقشه"
-          className="tactical-btn w-10 h-10 flex items-center justify-center bg-[#1b2f43] text-slate-100 cursor-pointer"
-        >
-          <Minus className="w-4 h-4" />
-        </button>
-        <button
-          type="button"
-          tabIndex={-1}
-          data-testid="mobile-center-hq"
-          onClick={(e) => {
-            e.currentTarget.blur();
-            onCenterHq();
-          }}
-          aria-label="مرکز ستاد"
-          title="رفتن به ستاد خودی"
-          className="tactical-btn w-10 h-10 flex items-center justify-center bg-[#1b2f43] text-[#feae34] cursor-pointer"
-        >
-          <Crosshair className="w-4 h-4" />
-        </button>
-        {isMobile && (
-          <>
-            <button
-              type="button"
-              tabIndex={-1}
-              onClick={(e) => {
-                e.currentTarget.blur();
-                onFitMap();
-              }}
-              aria-label="تنظیم نمای نقشه"
-              title="نمای کامل نقشه"
-              className="tactical-btn w-10 h-10 flex items-center justify-center bg-[#1b2f43] text-slate-100 cursor-pointer"
-            >
-              <PxMax className="w-4 h-4" />
-            </button>
-            <button
-              type="button"
-              tabIndex={-1}
-              onClick={(e) => {
-                e.currentTarget.blur();
-                onToggleMute();
-              }}
-              aria-label={muted ? 'روشن کردن صدا' : 'قطع صدا'}
-              title="صدا"
-              className="tactical-btn w-10 h-10 flex items-center justify-center bg-[#1b2f43] text-slate-100 cursor-pointer"
-            >
-              <PxSound muted={muted} className="w-4 h-4" />
-            </button>
-          </>
-        )}
-      </div>
+          <button
+            type="button"
+            tabIndex={-1}
+            data-testid="mobile-minimap-toggle"
+            onClick={(e) => {
+              e.currentTarget.blur();
+              setShowMobileMap((s) => !s);
+            }}
+            aria-label="نقشه کوچک"
+            title="نمایش نقشه تاکتیکی"
+            className={`tactical-btn ${isShortLandscape ? 'w-9 h-9' : 'w-10 h-10'} flex items-center justify-center cursor-pointer ${
+              showMobileMap ? 'bg-[#008fd0] text-white px-active-ring' : 'bg-[#1b2f43] text-slate-100'
+            }`}
+          >
+            <MapIcon className="w-4 h-4" />
+          </button>
+          <button
+            type="button"
+            tabIndex={-1}
+            data-testid="mobile-zoom-in"
+            onClick={(e) => {
+              e.currentTarget.blur();
+              onZoomIn();
+            }}
+            aria-label="بزرگنمایی"
+            title="بزرگنمایی نقشه"
+            className={`tactical-btn ${isShortLandscape ? 'w-9 h-9' : 'w-10 h-10'} flex items-center justify-center bg-[#1b2f43] text-slate-100 cursor-pointer`}
+          >
+            <Plus className="w-4 h-4" />
+          </button>
+          <button
+            type="button"
+            tabIndex={-1}
+            data-testid="mobile-zoom-out"
+            onClick={(e) => {
+              e.currentTarget.blur();
+              onZoomOut();
+            }}
+            aria-label="کوچک‌نمایی"
+            title="کوچک‌نمایی نقشه"
+            className={`tactical-btn ${isShortLandscape ? 'w-9 h-9' : 'w-10 h-10'} flex items-center justify-center bg-[#1b2f43] text-slate-100 cursor-pointer`}
+          >
+            <Minus className="w-4 h-4" />
+          </button>
+          <button
+            type="button"
+            tabIndex={-1}
+            data-testid="mobile-center-hq"
+            onClick={(e) => {
+              e.currentTarget.blur();
+              onCenterHq();
+            }}
+            aria-label="مرکز ستاد"
+            title="رفتن به ستاد خودی"
+            className={`tactical-btn ${isShortLandscape ? 'w-9 h-9' : 'w-10 h-10'} flex items-center justify-center bg-[#1b2f43] text-[#feae34] cursor-pointer`}
+          >
+            <Crosshair className="w-4 h-4" />
+          </button>
+          {isMobile && (
+            <>
+              <button
+                type="button"
+                tabIndex={-1}
+                onClick={(e) => {
+                  e.currentTarget.blur();
+                  onFitMap();
+                }}
+                aria-label="تنظیم نمای نقشه"
+                title="نمای کامل نقشه"
+                className={`tactical-btn ${isShortLandscape ? 'w-9 h-9' : 'w-10 h-10'} flex items-center justify-center bg-[#1b2f43] text-slate-100 cursor-pointer`}
+              >
+                <PxMax className="w-4 h-4" />
+              </button>
+              <button
+                type="button"
+                tabIndex={-1}
+                onClick={(e) => {
+                  e.currentTarget.blur();
+                  onToggleMute();
+                }}
+                aria-label={muted ? 'روشن کردن صدا' : 'قطع صدا'}
+                title="صدا"
+                className={`tactical-btn ${isShortLandscape ? 'w-9 h-9' : 'w-10 h-10'} flex items-center justify-center bg-[#1b2f43] text-slate-100 cursor-pointer`}
+              >
+                <PxSound muted={muted} className="w-4 h-4" />
+              </button>
+              <button
+                type="button"
+                tabIndex={-1}
+                data-testid="orientation-toggle-btn"
+                onClick={(e) => {
+                  e.currentTarget.blur();
+                  onToggleOrientation();
+                }}
+                aria-label={isLandscape ? 'تغییر به حالت عمودی' : 'تغییر به حالت افقی'}
+                title={isLandscape ? 'حالت عمودی' : 'حالت افقی'}
+                className={`tactical-btn ${isShortLandscape ? 'w-9 h-9' : 'w-10 h-10'} flex items-center justify-center bg-[#1b2f43] text-[#feae34] cursor-pointer`}
+              >
+                <PxRotateScreen className="w-4 h-4" landscape={isLandscape} />
+              </button>
+            </>
+          )}
+        </div>
+      )}
 
       {/* Live Conquest Combo, Active World Event & Supply Drop Alerts */}
       {(comboCount >= 2 || activeCrateCount > 0 || activeEvent) && (
@@ -1368,37 +1403,43 @@ export const Hud: React.FC<HudProps> = ({
         </div>
       )}
 
-      {/* Single Interactive Pixel Radar Minimap (Always visible on xl+, toggleable on mobile/tablet) */}
-      <div
-        className={
-          showMobileMap
-            ? 'flex fixed top-[74px] left-13 z-20 flex-col pointer-events-auto xl:top-auto xl:bottom-[92px] min-[1420px]:bottom-2.5 xl:left-2.5'
-            : 'hidden xl:flex fixed bottom-[92px] min-[1420px]:bottom-2.5 left-2.5 z-20 flex-col pointer-events-auto'
-        }
-      >
-        <div className="tactical-panel p-1.5 flex flex-col gap-1">
-          <div className="flex items-center justify-between px-0.5 text-[9px] font-bold text-slate-300">
-            <span>نقشه تاکتیکی</span>
-            <span className="font-num text-[8px] text-[#feae34]">96×56</span>
+      {/* Single Interactive Pixel Radar Minimap (Always visible on wide desktop, toggleable on mobile/tablet) */}
+      {(isWideDesktop || showMobileMap) && (
+        <div
+          className={
+            isWideDesktop
+              ? 'flex fixed bottom-[92px] min-[1420px]:bottom-2.5 left-2.5 z-20 flex-col pointer-events-auto'
+              : `flex fixed top-[74px] ${isShortLandscape ? 'left-[84px]' : 'left-13'} z-20 flex-col pointer-events-auto`
+          }
+        >
+          <div className="tactical-panel p-1.5 flex flex-col gap-1">
+            <div className="flex items-center justify-between px-0.5 text-[9px] font-bold text-slate-300">
+              <span>نقشه تاکتیکی</span>
+              <span className="font-num text-[8px] text-[#feae34]">96×56</span>
+            </div>
+            <canvas
+              ref={minimapRef}
+              width={140}
+              height={82}
+              data-testid="tactical-minimap"
+              onPointerDown={(e) => {
+                const r = e.currentTarget.getBoundingClientRect();
+                const nx = isRotated90 ? (e.clientY - r.top) / r.height : (e.clientX - r.left) / r.width;
+                const ny = isRotated90 ? (r.right - e.clientX) / r.width : (e.clientY - r.top) / r.height;
+                onMinimapSeek(nx, ny);
+              }}
+              onPointerMove={(e) => {
+                if (e.buttons !== 1) return;
+                const r = e.currentTarget.getBoundingClientRect();
+                const nx = isRotated90 ? (e.clientY - r.top) / r.height : (e.clientX - r.left) / r.width;
+                const ny = isRotated90 ? (r.right - e.clientX) / r.width : (e.clientY - r.top) / r.height;
+                onMinimapSeek(nx, ny);
+              }}
+              className="block border-2 border-[#3f2631] cursor-pointer pixel-canvas"
+            />
           </div>
-          <canvas
-            ref={minimapRef}
-            width={140}
-            height={82}
-            data-testid="tactical-minimap"
-            onPointerDown={(e) => {
-              const r = e.currentTarget.getBoundingClientRect();
-              onMinimapSeek((e.clientX - r.left) / r.width, (e.clientY - r.top) / r.height);
-            }}
-            onPointerMove={(e) => {
-              if (e.buttons !== 1) return;
-              const r = e.currentTarget.getBoundingClientRect();
-              onMinimapSeek((e.clientX - r.left) / r.width, (e.clientY - r.top) / r.height);
-            }}
-            className="block border-2 border-[#3f2631] cursor-pointer pixel-canvas"
-          />
         </div>
-      </div>
+      )}
 
       {/* UNIFIED BOTTOM COMMAND DOCK */}
       <div className="flex flex-col items-center gap-1 sm:gap-1.5">

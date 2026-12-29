@@ -71,6 +71,55 @@ export default function App() {
   const wallEraseRef = useRef(false);
   const garrisonRecallRef = useRef(false);
 
+  const [orientationPref, setOrientationPref] = useState<'auto' | 'portrait' | 'landscape'>(() => {
+    try {
+      const saved = localStorage.getItem('openbattle_orientation');
+      if (saved === 'portrait' || saved === 'landscape') return saved;
+    } catch {
+      // ignore storage errors
+    }
+    return 'auto';
+  });
+  const [winSize, setWinSize] = useState<{ w: number; h: number }>(() => ({
+    w: typeof window !== 'undefined' ? window.innerWidth : 1280,
+    h: typeof window !== 'undefined' ? window.innerHeight : 720,
+  }));
+
+  useEffect(() => {
+    const syncWin = () => setWinSize({ w: window.innerWidth, h: window.innerHeight });
+    syncWin();
+    window.addEventListener('resize', syncWin);
+    const ori = window.screen?.orientation;
+    ori?.addEventListener?.('change', syncWin);
+    return () => {
+      window.removeEventListener('resize', syncWin);
+      ori?.removeEventListener?.('change', syncWin);
+    };
+  }, []);
+
+  const naturalLandscape = winSize.w >= winSize.h;
+  const isMobileHardware = Math.min(winSize.w, winSize.h) < 700;
+  const isEffectiveLandscape =
+    orientationPref === 'landscape'
+      ? true
+      : orientationPref === 'portrait'
+      ? false
+      : naturalLandscape;
+  const isRotated90 = isMobileHardware && isEffectiveLandscape !== naturalLandscape;
+  const isFramedPortrait = !isMobileHardware && !isEffectiveLandscape && naturalLandscape;
+  const effectiveWidth = isRotated90
+    ? winSize.h
+    : isFramedPortrait
+    ? Math.round(Math.min(460, winSize.h * 0.56))
+    : winSize.w;
+  const effectiveHeight = isRotated90 ? winSize.w : winSize.h;
+
+  const isRotatedRef = useRef(isRotated90);
+  useEffect(() => {
+    isRotatedRef.current = isRotated90;
+    rendererRef.current?.setRotated90(isRotated90);
+  }, [isRotated90]);
+
   useEffect(() => {
     wallEraseRef.current = wallEraseMode;
   }, [wallEraseMode]);
@@ -395,6 +444,25 @@ export default function App() {
     }
   };
 
+  const toLocalPoint = (clientX: number, clientY: number): { x: number; y: number } => {
+    const canvas = canvasRef.current;
+    if (!canvas) return { x: clientX, y: clientY };
+    const rect = canvas.getBoundingClientRect();
+    if (isRotatedRef.current) {
+      const renderer = rendererRef.current;
+      const vw = renderer?.viewW || rect.height || 1;
+      const vh = renderer?.viewH || rect.width || 1;
+      return {
+        x: ((clientY - rect.top) * vw) / Math.max(1, rect.height),
+        y: ((rect.right - clientX) * vh) / Math.max(1, rect.width),
+      };
+    }
+    return {
+      x: clientX - rect.left,
+      y: clientY - rect.top,
+    };
+  };
+
   const getPinchMetrics = () => {
     const pts = Array.from(pointersRef.current.values());
     if (pts.length < 2) return null;
@@ -409,7 +477,8 @@ export default function App() {
 
   const handlePointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
     const engine = engineRef.current;
-    pointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    const local = toLocalPoint(e.clientX, e.clientY);
+    pointersRef.current.set(e.pointerId, local);
 
     if (pointersRef.current.size >= 2) {
       hadMultiTouchRef.current = true;
@@ -424,8 +493,8 @@ export default function App() {
     );
     dragRef.current = {
       active: true,
-      lastX: e.clientX,
-      lastY: e.clientY,
+      lastX: local.x,
+      lastY: local.y,
       moved: false,
       paintingWall,
       lastWallKey: '',
@@ -440,8 +509,9 @@ export default function App() {
     const engine = engineRef.current;
     if (!renderer || !engine) return;
 
+    const local = toLocalPoint(e.clientX, e.clientY);
     if (pointersRef.current.has(e.pointerId)) {
-      pointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      pointersRef.current.set(e.pointerId, local);
     }
 
     if (pointersRef.current.size >= 2) {
@@ -472,14 +542,14 @@ export default function App() {
         tryPaintWall(e.clientX, e.clientY);
         return;
       }
-      const dx = e.clientX - dragRef.current.lastX;
-      const dy = e.clientY - dragRef.current.lastY;
+      const dx = local.x - dragRef.current.lastX;
+      const dy = local.y - dragRef.current.lastY;
       const panThreshold = e.pointerType === 'touch' ? 9 : 6;
       if (Math.hypot(dx, dy) > panThreshold || dragRef.current.moved) {
         dragRef.current.moved = true;
         renderer.panBy(dx, dy);
-        dragRef.current.lastX = e.clientX;
-        dragRef.current.lastY = e.clientY;
+        dragRef.current.lastX = local.x;
+        dragRef.current.lastY = local.y;
       }
     }
   };
@@ -592,8 +662,9 @@ export default function App() {
   const handleWheel = (e: React.WheelEvent<HTMLCanvasElement>) => {
     const renderer = rendererRef.current;
     if (!renderer) return;
+    const local = toLocalPoint(e.clientX, e.clientY);
     const factor = e.deltaY < 0 ? 1.12 : 0.9;
-    renderer.zoomBy(factor, e.clientX, e.clientY);
+    renderer.zoomBy(factor, local.x, local.y);
   };
 
   const handleSelectMap = (mapId: MapId) => {
@@ -837,148 +908,222 @@ export default function App() {
     if (hq) renderer.centerOnTile(hq.hqX, hq.hqY);
   };
 
-  return (
-    <main className="relative w-full h-full overflow-hidden bg-[#206896]">
-      <canvas
-        ref={canvasRef}
-        data-testid="game-canvas"
-        onPointerDown={handlePointerDown}
-        onPointerMove={handlePointerMove}
-        onPointerUp={handlePointerUp}
-        onPointerCancel={(e) => {
-          cleanupPointer(e.pointerId);
-          dragRef.current.active = false;
-          dragRef.current.paintingWall = false;
-        }}
-        onPointerLeave={(e) => {
-          cleanupPointer(e.pointerId);
-          dragRef.current.active = false;
-          dragRef.current.paintingWall = false;
-          if (engineRef.current) engineRef.current.hoverTile = null;
-        }}
-        onWheel={handleWheel}
-        onContextMenu={(e) => {
-          e.preventDefault();
-          const renderer = rendererRef.current;
-          const engine = engineRef.current;
-          if (renderer && engine) {
-            const tile = renderer.screenToTile(e.clientX, e.clientY);
-            if (tile && engine.isMultiplayer && mpRef.current) {
-              const t = engine.tiles[tile.y * MAP_WIDTH + tile.x];
-              if (t && t.owner === engine.localFactionId && t.garrisonTroops > 0) {
-                mpRef.current.sendAction({ type: 'recallGarrison', tx: tile.x, ty: tile.y });
-                return;
-              }
-              if (t && t.owner === engine.localFactionId && t.hasWall) {
-                mpRef.current.sendAction({ type: 'removeWall', tx: tile.x, ty: tile.y });
-                return;
-              }
-            } else if (tile && engine.recallGarrison(tile.x, tile.y)) {
-              setSnapshot(engine.getSnapshot());
-              return;
-            } else if (tile && engine.removeWall(engine.localFactionId, tile.x, tile.y)) {
-              setSnapshot(engine.getSnapshot());
-              return;
+  const handleToggleOrientation = () => {
+    const nextMode: 'portrait' | 'landscape' = isEffectiveLandscape ? 'portrait' : 'landscape';
+    setOrientationPref(nextMode);
+    try {
+      localStorage.setItem('openbattle_orientation', nextMode);
+    } catch {
+      // ignore storage errors
+    }
+    // Attempt native OS orientation lock on mobile browsers that support it
+    if (isMobileHardware && typeof document !== 'undefined') {
+      const ori = window.screen?.orientation as
+        | (ScreenOrientation & { lock?: (o: string) => Promise<void>; unlock?: () => void })
+        | undefined;
+      if (nextMode === 'landscape') {
+        const tryLock = async () => {
+          try {
+            if (!document.fullscreenElement && document.documentElement.requestFullscreen) {
+              await document.documentElement.requestFullscreen();
             }
-            engine.setTool('attack');
-            setSnapshot(engine.getSnapshot());
+            await ori?.lock?.('landscape');
+          } catch {
+            // Fallback CSS 90deg rotation automatically handles devices without OS orientation lock
           }
-        }}
-        className="block w-full h-full pixel-canvas cursor-crosshair touch-none"
-      />
+        };
+        void tryLock();
+      } else {
+        try {
+          ori?.unlock?.();
+          if (document.fullscreenElement && document.exitFullscreen) {
+            void document.exitFullscreen().catch(() => {});
+          }
+        } catch {
+          // ignore
+        }
+      }
+    }
+  };
 
-      {snapshot && snapshot.phase === 'title' && (
-        <TitleScreen
-          mapId={snapshot.mapId}
-          difficulty={snapshot.difficulty}
-          heroId={snapshot.heroId}
-          heroName={HEROES[snapshot.heroId].name}
-          onSelectMap={handleSelectMap}
-          onSelectDifficulty={handleSelectDifficulty}
-          onOpenHeroSelect={handleOpenHeroSelect}
-          onOpenMultiplayer={handleOpenMultiplayer}
-          onStart={handleStart}
-          bestShare={snapshot.bestShare}
-          careerLevel={snapshot.careerLevel}
-          careerRankTitle={snapshot.careerRankTitle}
-          careerWins={snapshot.careerWins}
-          careerWinStreak={snapshot.careerWinStreak}
-        />
-      )}
+  const mainStyle: React.CSSProperties | undefined = isRotated90
+    ? {
+        position: 'fixed',
+        top: '50%',
+        left: '50%',
+        width: `${winSize.h}px`,
+        height: `${winSize.w}px`,
+        transform: 'translate(-50%, -50%) rotate(90deg)',
+        transformOrigin: 'center center',
+      }
+    : isFramedPortrait
+    ? {
+        position: 'relative',
+        width: `${effectiveWidth}px`,
+        height: '100%',
+        margin: '0 auto',
+        transform: 'translateZ(0)',
+        boxShadow: '0 0 0 2px #3f2631, 0 0 36px rgba(0, 0, 0, 0.78)',
+      }
+    : undefined;
 
-      {snapshot && snapshot.phase === 'heroSelect' && (
-        <HeroSelect
-          selectedHero={snapshot.heroId}
-          icons={icons}
-          onSelect={handleSelectHero}
-          onBack={handleTitle}
-          onStart={handleStart}
+  return (
+    <div className="relative w-full h-full overflow-hidden bg-[#09131d]">
+      <main
+        data-testid="app-viewport"
+        data-orientation={isEffectiveLandscape ? 'landscape' : 'portrait'}
+        data-rotated={isRotated90 ? 'true' : 'false'}
+        style={mainStyle}
+        className="relative w-full h-full overflow-hidden bg-[#206896]"
+      >
+        <canvas
+          ref={canvasRef}
+          data-testid="game-canvas"
+          onPointerDown={handlePointerDown}
+          onPointerMove={handlePointerMove}
+          onPointerUp={handlePointerUp}
+          onPointerCancel={(e) => {
+            cleanupPointer(e.pointerId);
+            dragRef.current.active = false;
+            dragRef.current.paintingWall = false;
+          }}
+          onPointerLeave={(e) => {
+            cleanupPointer(e.pointerId);
+            dragRef.current.active = false;
+            dragRef.current.paintingWall = false;
+            if (engineRef.current) engineRef.current.hoverTile = null;
+          }}
+          onWheel={handleWheel}
+          onContextMenu={(e) => {
+            e.preventDefault();
+            const renderer = rendererRef.current;
+            const engine = engineRef.current;
+            if (renderer && engine) {
+              const tile = renderer.screenToTile(e.clientX, e.clientY);
+              if (tile && engine.isMultiplayer && mpRef.current) {
+                const t = engine.tiles[tile.y * MAP_WIDTH + tile.x];
+                if (t && t.owner === engine.localFactionId && t.garrisonTroops > 0) {
+                  mpRef.current.sendAction({ type: 'recallGarrison', tx: tile.x, ty: tile.y });
+                  return;
+                }
+                if (t && t.owner === engine.localFactionId && t.hasWall) {
+                  mpRef.current.sendAction({ type: 'removeWall', tx: tile.x, ty: tile.y });
+                  return;
+                }
+              } else if (tile && engine.recallGarrison(tile.x, tile.y)) {
+                setSnapshot(engine.getSnapshot());
+                return;
+              } else if (tile && engine.removeWall(engine.localFactionId, tile.x, tile.y)) {
+                setSnapshot(engine.getSnapshot());
+                return;
+              }
+              engine.setTool('attack');
+              setSnapshot(engine.getSnapshot());
+            }
+          }}
+          className="block w-full h-full pixel-canvas cursor-crosshair touch-none"
         />
-      )}
 
-      {snapshot && snapshot.phase !== 'title' && snapshot.phase !== 'heroSelect' && (
-        <Hud
-          snapshot={snapshot}
-          icons={icons}
-          minimapRef={minimapRef}
-          onMinimapSeek={handleMinimapSeek}
-          onSetRatio={handleSetRatio}
-          onSetSalvo={handleSetSalvo}
-          onSetBombType={handleSetBombType}
-          onSetDeployMode={handleSetDeployMode}
-          onSetDefenseType={handleSetDefenseType}
-          onSetAircraftType={handleSetAircraftType}
-          onCycleSpeed={handleCycleSpeed}
-          onUnlockTech={handleUnlockTech}
-          onSetTool={handleSetTool}
-          onTriggerAbility={handleTriggerAbility}
-          onToggleAlliance={handleToggleAlliance}
-          onToggleMute={handleToggleMute}
-          onTogglePause={handleTogglePause}
-          onRestart={handleRestart}
-          onFitMap={handleFitMap}
-          onZoomIn={handleZoomIn}
-          onZoomOut={handleZoomOut}
-          onCenterHq={handleCenterHq}
-          wallEraseMode={wallEraseMode}
-          onToggleWallErase={() => setWallEraseMode((v) => !v)}
-          garrisonRecallMode={garrisonRecallMode}
-          onToggleGarrisonRecall={() => setGarrisonRecallMode((v) => !v)}
-          chatMessages={chatMessages}
-          onSendChat={handleSendChat}
-          onLeaveMultiplayer={handleLeaveMultiplayer}
-        />
-      )}
+        {snapshot && snapshot.phase === 'title' && (
+          <TitleScreen
+            mapId={snapshot.mapId}
+            difficulty={snapshot.difficulty}
+            heroId={snapshot.heroId}
+            heroName={HEROES[snapshot.heroId].name}
+            onSelectMap={handleSelectMap}
+            onSelectDifficulty={handleSelectDifficulty}
+            onOpenHeroSelect={handleOpenHeroSelect}
+            onOpenMultiplayer={handleOpenMultiplayer}
+            onStart={handleStart}
+            bestShare={snapshot.bestShare}
+            careerLevel={snapshot.careerLevel}
+            careerRankTitle={snapshot.careerRankTitle}
+            careerWins={snapshot.careerWins}
+            careerWinStreak={snapshot.careerWinStreak}
+            isLandscape={isEffectiveLandscape}
+            onToggleOrientation={handleToggleOrientation}
+          />
+        )}
 
-      {snapshot && (
-        <StatusModals
-          snapshot={snapshot}
-          onResume={handleTogglePause}
-          onRestart={handleRestart}
-          onTitle={handleTitle}
-        />
-      )}
+        {snapshot && snapshot.phase === 'heroSelect' && (
+          <HeroSelect
+            selectedHero={snapshot.heroId}
+            icons={icons}
+            onSelect={handleSelectHero}
+            onBack={handleTitle}
+            onStart={handleStart}
+          />
+        )}
 
-      {snapshot && (
-        <MultiplayerModal
-          open={showMpModal}
-          initialCode={inviteCode}
-          initialHeroId={snapshot.heroId}
-          initialMapId={snapshot.mapId}
-          initialDifficulty={snapshot.difficulty}
-          connected={mpConnected}
-          lobby={lobbyState}
-          networkInfo={networkInfo}
-          error={mpError}
-          onClose={() => setShowMpModal(false)}
-          onCreateRoom={handleCreateRoom}
-          onJoinRoom={handleJoinRoom}
-          onUpdateLobby={handleUpdateLobby}
-          onStartMatch={handleStartMatch}
-          onLeaveRoom={handleLeaveRoom}
-          onClearError={() => setMpError(null)}
-        />
-      )}
-    </main>
+        {snapshot && snapshot.phase !== 'title' && snapshot.phase !== 'heroSelect' && (
+          <Hud
+            snapshot={snapshot}
+            icons={icons}
+            minimapRef={minimapRef}
+            onMinimapSeek={handleMinimapSeek}
+            onSetRatio={handleSetRatio}
+            onSetSalvo={handleSetSalvo}
+            onSetBombType={handleSetBombType}
+            onSetDeployMode={handleSetDeployMode}
+            onSetDefenseType={handleSetDefenseType}
+            onSetAircraftType={handleSetAircraftType}
+            onCycleSpeed={handleCycleSpeed}
+            onUnlockTech={handleUnlockTech}
+            onSetTool={handleSetTool}
+            onTriggerAbility={handleTriggerAbility}
+            onToggleAlliance={handleToggleAlliance}
+            onToggleMute={handleToggleMute}
+            onTogglePause={handleTogglePause}
+            onRestart={handleRestart}
+            onFitMap={handleFitMap}
+            onZoomIn={handleZoomIn}
+            onZoomOut={handleZoomOut}
+            onCenterHq={handleCenterHq}
+            wallEraseMode={wallEraseMode}
+            onToggleWallErase={() => setWallEraseMode((v) => !v)}
+            garrisonRecallMode={garrisonRecallMode}
+            onToggleGarrisonRecall={() => setGarrisonRecallMode((v) => !v)}
+            chatMessages={chatMessages}
+            onSendChat={handleSendChat}
+            onLeaveMultiplayer={handleLeaveMultiplayer}
+            isLandscape={isEffectiveLandscape}
+            isRotated90={isRotated90}
+            viewportWidth={effectiveWidth}
+            viewportHeight={effectiveHeight}
+            onToggleOrientation={handleToggleOrientation}
+          />
+        )}
+
+        {snapshot && (
+          <StatusModals
+            snapshot={snapshot}
+            onResume={handleTogglePause}
+            onRestart={handleRestart}
+            onTitle={handleTitle}
+          />
+        )}
+
+        {snapshot && (
+          <MultiplayerModal
+            open={showMpModal}
+            initialCode={inviteCode}
+            initialHeroId={snapshot.heroId}
+            initialMapId={snapshot.mapId}
+            initialDifficulty={snapshot.difficulty}
+            connected={mpConnected}
+            lobby={lobbyState}
+            networkInfo={networkInfo}
+            error={mpError}
+            onClose={() => setShowMpModal(false)}
+            onCreateRoom={handleCreateRoom}
+            onJoinRoom={handleJoinRoom}
+            onUpdateLobby={handleUpdateLobby}
+            onStartMatch={handleStartMatch}
+            onLeaveRoom={handleLeaveRoom}
+            onClearError={() => setMpError(null)}
+          />
+        )}
+      </main>
+    </div>
   );
 }

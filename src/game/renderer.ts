@@ -41,6 +41,7 @@ export class GameRenderer {
   private waterDepth: Uint8Array = new Uint8Array(MAP_WIDTH * MAP_HEIGHT);
   private cachedTilesRef: unknown = null;
   private cachedLandCount = -1;
+  private rotated90 = false;
 
   private ensureTerrainCache() {
     const tiles = this.engine.tiles;
@@ -93,6 +94,10 @@ export class GameRenderer {
 
   public setMinimapCanvas(canvas: HTMLCanvasElement | null) {
     this.minimapCanvas = canvas;
+  }
+
+  public setRotated90(rotated: boolean) {
+    this.rotated90 = rotated;
   }
 
   public resize(width: number, height: number) {
@@ -196,8 +201,15 @@ export class GameRenderer {
 
   public screenToTile(clientX: number, clientY: number): { x: number; y: number } | null {
     const rect = this.canvas.getBoundingClientRect();
-    const sx = clientX - rect.left;
-    const sy = clientY - rect.top;
+    let sx: number;
+    let sy: number;
+    if (this.rotated90) {
+      sx = ((clientY - rect.top) * this.viewW) / Math.max(1, rect.height);
+      sy = ((rect.right - clientX) * this.viewH) / Math.max(1, rect.width);
+    } else {
+      sx = ((clientX - rect.left) * this.viewW) / Math.max(1, rect.width);
+      sy = ((clientY - rect.top) * this.viewH) / Math.max(1, rect.height);
+    }
     const tx = Math.floor((sx - this.camX) / this.tileSize);
     const ty = Math.floor((sy - this.camY) / this.tileSize);
     if (!inBounds(tx, ty)) return null;
