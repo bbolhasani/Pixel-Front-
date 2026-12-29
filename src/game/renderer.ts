@@ -245,31 +245,73 @@ export class GameRenderer {
 
         if (t.terrain === 'water') {
           const depth = waterDepth[tIdx];
+          const mapId = this.engine.mapId;
           if (atlas) {
             ctx.drawImage(atlas.water, px, py, ts, ts);
           } else {
             ctx.fillStyle = '#4fbce6';
             ctx.fillRect(px, py, ts, ts);
           }
-          // 3-tier ocean bathymetry shading so islands, rivers & lagoons pop!
-          if (depth === 1) {
-            ctx.fillStyle = 'rgba(130, 240, 255, 0.24)';
-            ctx.fillRect(px, py, ts, ts);
-          } else if (depth === 2) {
-            ctx.fillStyle = 'rgba(14, 72, 118, 0.16)';
-            ctx.fillRect(px, py, ts, ts);
-          } else if (depth === 3) {
-            ctx.fillStyle = 'rgba(10, 48, 86, 0.34)';
-            ctx.fillRect(px, py, ts, ts);
-          } else if (depth >= 4) {
-            ctx.fillStyle = 'rgba(7, 32, 62, 0.50)';
-            ctx.fillRect(px, py, ts, ts);
+          // Biome-tuned bathymetry & sea color tiers
+          if (mapId === 'arctic') {
+            if (depth === 1) ctx.fillStyle = 'rgba(165, 243, 252, 0.34)';
+            else if (depth === 2) ctx.fillStyle = 'rgba(15, 76, 129, 0.34)';
+            else if (depth === 3) ctx.fillStyle = 'rgba(12, 46, 92, 0.50)';
+            else ctx.fillStyle = 'rgba(9, 28, 64, 0.64)';
+          } else if (mapId === 'volcanic') {
+            if (depth === 1) ctx.fillStyle = 'rgba(45, 212, 191, 0.16)';
+            else if (depth === 2) ctx.fillStyle = 'rgba(15, 32, 52, 0.42)';
+            else if (depth === 3) ctx.fillStyle = 'rgba(12, 20, 38, 0.58)';
+            else ctx.fillStyle = 'rgba(10, 14, 28, 0.72)';
+          } else if (mapId === 'desert') {
+            if (depth === 1) ctx.fillStyle = 'rgba(94, 234, 212, 0.30)';
+            else if (depth === 2) ctx.fillStyle = 'rgba(13, 148, 136, 0.24)';
+            else if (depth === 3) ctx.fillStyle = 'rgba(15, 82, 114, 0.38)';
+            else ctx.fillStyle = 'rgba(8, 42, 74, 0.52)';
+          } else {
+            if (depth === 1) ctx.fillStyle = 'rgba(130, 240, 255, 0.26)';
+            else if (depth === 2) ctx.fillStyle = 'rgba(14, 72, 118, 0.18)';
+            else if (depth === 3) ctx.fillStyle = 'rgba(10, 48, 86, 0.36)';
+            else ctx.fillStyle = 'rgba(7, 32, 62, 0.52)';
+          }
+          ctx.fillRect(px, py, ts, ts);
+
+          // Coral reefs / submerged sandbars in shallows (depth === 1)
+          const cellHash = (x * 73 + y * 139) % 23;
+          if (depth === 1 && ts >= 10) {
+            if (cellHash === 2 || cellHash === 9) {
+              ctx.fillStyle = mapId === 'arctic' ? 'rgba(224, 242, 254, 0.45)' : 'rgba(253, 230, 138, 0.30)';
+              ctx.fillRect(px + Math.round(ts * 0.2), py + Math.round(ts * 0.3), Math.max(2, Math.round(ts * 0.28)), Math.max(2, Math.round(ts * 0.18)));
+            } else if ((mapId === 'islands' || mapId === 'volcanic') && cellHash === 5) {
+              ctx.fillStyle = mapId === 'volcanic' ? 'rgba(71, 85, 105, 0.72)' : 'rgba(251, 146, 60, 0.45)';
+              ctx.fillRect(px + Math.round(ts * 0.46), py + Math.round(ts * 0.5), Math.max(2, Math.round(ts * 0.2)), Math.max(2, Math.round(ts * 0.18)));
+            }
           }
 
-          // Animated ocean sparkle / current crests
+          // Arctic drifting sea-ice floes or Volcanic steaming sea vents
+          if (mapId === 'arctic' && depth >= 2 && cellHash <= 1 && ts >= 10) {
+            const iceDrift = Math.round(Math.sin(this.animTime * 0.7 + x) * 1.5);
+            ctx.fillStyle = '#bae6fd';
+            ctx.fillRect(px + Math.round(ts * 0.18) + iceDrift, py + Math.round(ts * 0.28), Math.max(3, Math.round(ts * 0.56)), Math.max(3, Math.round(ts * 0.4)));
+            ctx.fillStyle = '#f8fafc';
+            ctx.fillRect(px + Math.round(ts * 0.22) + iceDrift, py + Math.round(ts * 0.28), Math.max(2, Math.round(ts * 0.46)), Math.max(2, Math.round(ts * 0.24)));
+          } else if (mapId === 'volcanic' && depth === 2 && cellHash === 4 && ts >= 12) {
+            const glow = 0.4 + 0.4 * Math.sin(this.animTime * 3.5 + x + y);
+            ctx.fillStyle = `rgba(249, 115, 22, ${glow * 0.55})`;
+            ctx.fillRect(px + Math.round(ts * 0.35), py + Math.round(ts * 0.35), Math.max(2, Math.round(ts * 0.26)), Math.max(2, Math.round(ts * 0.24)));
+          }
+
+          // Subtle cartographic lat/long atlas grid hairlines over open sea
+          if (depth >= 2 && ts >= 10) {
+            ctx.fillStyle = 'rgba(255, 255, 255, 0.045)';
+            if (x % 12 === 0) ctx.fillRect(px, py, 1, ts);
+            if (y % 12 === 0) ctx.fillRect(px, py, ts, 1);
+          }
+
+          // Animated ocean sparkle / wave crests
           const shimmerPhase = (x * 7 + y * 13 + Math.floor(this.animTime * 1.9)) % 11;
           if (shimmerPhase === 0) {
-            ctx.fillStyle = depth >= 3 ? 'rgba(180, 226, 255, 0.28)' : 'rgba(255, 255, 255, 0.42)';
+            ctx.fillStyle = depth >= 3 ? 'rgba(180, 226, 255, 0.28)' : 'rgba(255, 255, 255, 0.44)';
             ctx.fillRect(
               px + Math.round(ts * 0.16),
               py + Math.round(ts * 0.46),
@@ -286,22 +328,32 @@ export class GameRenderer {
           const lip = Math.max(2, Math.round(ts * 0.16));
           if (nLand || sLand || wLand || eLand) {
             const waveShift = Math.round((0.5 + 0.5 * Math.sin(this.animTime * 2.6 + x * 0.8 + y * 0.6)) * 2.4);
-            ctx.fillStyle = 'rgba(226, 250, 255, 0.54)';
+            ctx.fillStyle = mapId === 'arctic' ? 'rgba(224, 242, 254, 0.65)' : 'rgba(226, 250, 255, 0.54)';
             const foam = lip + 1 + waveShift;
             if (nLand) ctx.fillRect(px, py, ts, foam);
             if (sLand) ctx.fillRect(px, py + ts - foam, ts, foam);
             if (wLand) ctx.fillRect(px, py, foam, ts);
             if (eLand) ctx.fillRect(px + ts - foam, py, foam, ts);
-            ctx.fillStyle = '#e0c28a';
+            ctx.fillStyle =
+              mapId === 'arctic'
+                ? '#cbd5e1'
+                : mapId === 'volcanic'
+                ? '#57534e'
+                : '#e0c28a';
             if (nLand) ctx.fillRect(px, py, ts, lip);
             if (sLand) ctx.fillRect(px, py + ts - lip, ts, lip);
             if (wLand) ctx.fillRect(px, py, lip, ts);
             if (eLand) ctx.fillRect(px + ts - lip, py, lip, ts);
             // Crisp 2.5D tabletop cliff face where land overhangs water to the north
             if (nLand) {
-              ctx.fillStyle = '#6f593b';
+              ctx.fillStyle =
+                mapId === 'arctic'
+                  ? '#64748b'
+                  : mapId === 'volcanic'
+                  ? '#292524'
+                  : '#6f593b';
               ctx.fillRect(px, py, ts, Math.max(2, Math.round(ts * 0.18)));
-              ctx.fillStyle = 'rgba(24, 38, 52, 0.35)';
+              ctx.fillStyle = 'rgba(24, 38, 52, 0.38)';
               ctx.fillRect(px, py + Math.max(2, Math.round(ts * 0.18)), ts, 2);
             }
           }
@@ -316,28 +368,58 @@ export class GameRenderer {
           ctx.fillRect(px, py, ts, ts);
         }
 
-        // Subtle regional biome tinting on neutral land for lush geographic storytelling
-        if (t.owner === 0) {
-          const lat = y / (MAP_HEIGHT - 1);
-          if (lat < 0.24) {
-            // Crisp cool northern highlands
-            ctx.fillStyle = 'rgba(120, 165, 175, 0.12)';
-          } else if (lat > 0.76) {
-            // Warm sunlit southern savannah/meadow
-            ctx.fillStyle = 'rgba(186, 152, 76, 0.14)';
-          } else {
-            ctx.fillStyle = 'rgba(130, 122, 68, 0.10)';
-          }
+        // Biome & Elevation cartographic wash so every map reads unmistakably!
+        if (t.biome === 'arid') {
+          ctx.fillStyle = t.owner === 0 ? 'rgba(224, 178, 92, 0.64)' : 'rgba(224, 178, 92, 0.28)';
           ctx.fillRect(px, py, ts, ts);
+        } else if (t.biome === 'tundra') {
+          ctx.fillStyle = t.owner === 0 ? 'rgba(218, 236, 248, 0.68)' : 'rgba(218, 236, 248, 0.26)';
+          ctx.fillRect(px, py, ts, ts);
+        } else if (t.biome === 'volcanic') {
+          ctx.fillStyle = t.owner === 0 ? 'rgba(54, 48, 56, 0.62)' : 'rgba(54, 48, 56, 0.26)';
+          ctx.fillRect(px, py, ts, ts);
+        } else if (t.biome === 'highland') {
+          ctx.fillStyle = t.owner === 0 ? 'rgba(98, 134, 138, 0.20)' : 'rgba(98, 134, 138, 0.08)';
+          ctx.fillRect(px, py, ts, ts);
+        } else if (t.biome === 'wetland') {
+          ctx.fillStyle = t.owner === 0 ? 'rgba(42, 132, 92, 0.22)' : 'rgba(42, 132, 92, 0.08)';
+          ctx.fillRect(px, py, ts, ts);
+        } else if (t.owner === 0) {
+          const lat = y / (MAP_HEIGHT - 1);
+          if (lat < 0.24) ctx.fillStyle = 'rgba(120, 165, 175, 0.12)';
+          else if (lat > 0.76) ctx.fillStyle = 'rgba(186, 152, 76, 0.12)';
+          else ctx.fillStyle = 'rgba(130, 122, 68, 0.08)';
+          ctx.fillRect(px, py, ts, ts);
+        }
 
-          // Soft sandy beach rim directly on coastal land edges
+        // Subtle sunlit elevation contour shadow where mountain ridge lies NW/N of tile
+        if (t.terrain !== 'mountain') {
+          const mtnN = y > 0 && tiles[tileIndex(x, y - 1)].terrain === 'mountain';
+          const mtnW = x > 0 && tiles[tileIndex(x - 1, y)].terrain === 'mountain';
+          if (mtnN) {
+            ctx.fillStyle = 'rgba(15, 23, 35, 0.18)';
+            ctx.fillRect(px, py, ts, Math.max(2, Math.round(ts * 0.18)));
+          }
+          if (mtnW) {
+            ctx.fillStyle = 'rgba(15, 23, 35, 0.12)';
+            ctx.fillRect(px, py, Math.max(2, Math.round(ts * 0.14)), ts);
+          }
+        }
+
+        // Soft coastal beach / frostbank / basalt rim on coastal land edges
+        if (t.owner === 0) {
           const sWater = y < MAP_HEIGHT - 1 && tiles[tileIndex(x, y + 1)].terrain === 'water';
           const nWater = y > 0 && tiles[tileIndex(x, y - 1)].terrain === 'water';
           const wWater = x > 0 && tiles[tileIndex(x - 1, y)].terrain === 'water';
           const eWater = x < MAP_WIDTH - 1 && tiles[tileIndex(x + 1, y)].terrain === 'water';
           if (sWater || nWater || wWater || eWater) {
-            const bRim = Math.max(1, Math.round(ts * 0.12));
-            ctx.fillStyle = 'rgba(232, 204, 144, 0.45)';
+            const bRim = Math.max(1, Math.round(ts * 0.14));
+            ctx.fillStyle =
+              t.biome === 'tundra'
+                ? 'rgba(241, 245, 249, 0.65)'
+                : t.biome === 'volcanic'
+                ? 'rgba(41, 37, 36, 0.65)'
+                : 'rgba(232, 204, 144, 0.52)';
             if (nWater) ctx.fillRect(px, py, ts, bRim);
             if (sWater) ctx.fillRect(px, py + ts - bRim, ts, bRim);
             if (wWater) ctx.fillRect(px, py, bRim, ts);
@@ -345,28 +427,104 @@ export class GameRenderer {
           }
         }
 
-        // Subtle rich micro-details on neutral open land
-        if (t.owner === 0 && t.building === null && !t.road && !t.bridge && t.terrain === 'grass' && t.decor > 0 && ts >= 14) {
+        // Rich Biome-Aware Map Details (wildflowers, rocks, reeds, cultivated farms, dunes, snowdrifts, ruins, scree, driftwood, cacti)
+        if (t.owner === 0 && t.building === null && !t.road && !t.bridge && t.terrain === 'grass' && t.decor > 0 && ts >= 10) {
           if (t.decor === 1) {
-            ctx.fillStyle = (x + y) % 2 === 0 ? '#fef08a' : '#fed7aa';
-            ctx.fillRect(px + Math.round(ts * 0.28), py + Math.round(ts * 0.34), 2, 2);
-            ctx.fillRect(px + Math.round(ts * 0.62), py + Math.round(ts * 0.62), 2, 2);
+            ctx.fillStyle = t.biome === 'arid' ? '#fb923c' : (x + y) % 2 === 0 ? '#fef08a' : '#f9a8d4';
+            ctx.fillRect(px + Math.round(ts * 0.25), py + Math.round(ts * 0.32), 2, 2);
+            ctx.fillRect(px + Math.round(ts * 0.62), py + Math.round(ts * 0.60), 2, 2);
+            if (ts >= 15) {
+              ctx.fillStyle = '#bae6fd';
+              ctx.fillRect(px + Math.round(ts * 0.45), py + Math.round(ts * 0.22), 2, 2);
+            }
           } else if (t.decor === 2) {
-            ctx.fillStyle = '#64748b';
-            ctx.fillRect(px + Math.round(ts * 0.3), py + Math.round(ts * 0.58), 3, 2);
-            ctx.fillStyle = '#94a3b8';
-            ctx.fillRect(px + Math.round(ts * 0.3), py + Math.round(ts * 0.55), 2, 1);
+            ctx.fillStyle = t.biome === 'arid' ? '#a16207' : '#64748b';
+            ctx.fillRect(px + Math.round(ts * 0.28), py + Math.round(ts * 0.56), 3, 2);
+            ctx.fillRect(px + Math.round(ts * 0.62), py + Math.round(ts * 0.32), 2, 2);
+            ctx.fillStyle = t.biome === 'arid' ? '#eab308' : '#cbd5e1';
+            ctx.fillRect(px + Math.round(ts * 0.28), py + Math.round(ts * 0.53), 2, 1);
           } else if (t.decor === 3) {
-            ctx.fillStyle = '#4f7d3a';
-            ctx.fillRect(px + Math.round(ts * 0.5), py + Math.round(ts * 0.42), 2, 3);
-            ctx.fillRect(px + Math.round(ts * 0.56), py + Math.round(ts * 0.45), 2, 2);
-          } else {
-            ctx.fillStyle = 'rgba(222, 228, 154, 0.19)';
-            ctx.fillRect(px + 2, py + 2, ts - 4, ts - 4);
+            // Reeds / tall marsh tufts
+            ctx.fillStyle = t.biome === 'wetland' ? '#15803d' : '#4f7d3a';
+            ctx.fillRect(px + Math.round(ts * 0.35), py + Math.round(ts * 0.44), 2, 4);
+            ctx.fillRect(px + Math.round(ts * 0.52), py + Math.round(ts * 0.38), 2, 5);
+            if (t.biome === 'wetland') {
+              ctx.fillStyle = '#92400e';
+              ctx.fillRect(px + Math.round(ts * 0.52), py + Math.round(ts * 0.34), 2, 2);
+            }
+          } else if (t.decor === 4) {
+            if (t.biome === 'arid') {
+              // Wind-sculpted sand dune wave crest
+              ctx.fillStyle = 'rgba(254, 243, 199, 0.45)';
+              ctx.fillRect(px + 2, py + Math.round(ts * 0.36), ts - 5, Math.max(1, Math.round(ts * 0.14)));
+              ctx.fillStyle = 'rgba(146, 64, 14, 0.24)';
+              ctx.fillRect(px + 3, py + Math.round(ts * 0.50), ts - 5, Math.max(1, Math.round(ts * 0.12)));
+            } else if (t.biome === 'tundra') {
+              // Crisp windblown snowdrift crescent
+              ctx.fillStyle = 'rgba(255, 255, 255, 0.62)';
+              ctx.fillRect(px + 2, py + Math.round(ts * 0.35), ts - 4, Math.max(2, Math.round(ts * 0.18)));
+              ctx.fillStyle = 'rgba(148, 163, 184, 0.30)';
+              ctx.fillRect(px + 3, py + Math.round(ts * 0.54), ts - 5, Math.max(1, Math.round(ts * 0.10)));
+            } else if (t.biome === 'volcanic') {
+              // Warm geothermal slag crack
+              const ember = 0.45 + 0.35 * Math.sin(this.animTime * 3 + x + y);
+              ctx.fillStyle = `rgba(249, 115, 22, ${ember * 0.68})`;
+              ctx.fillRect(px + Math.round(ts * 0.24), py + Math.round(ts * 0.45), Math.max(3, Math.round(ts * 0.45)), 2);
+            } else {
+              // Cultivated golden farmland crop rows!
+              ctx.fillStyle = 'rgba(180, 146, 62, 0.52)';
+              ctx.fillRect(px + 2, py + 2, ts - 4, ts - 4);
+              ctx.fillStyle = (x + y) % 2 === 0 ? 'rgba(250, 204, 21, 0.55)' : 'rgba(101, 163, 13, 0.48)';
+              const step = Math.max(3, Math.round(ts * 0.24));
+              for (let ry = 3; ry < ts - 3; ry += step) {
+                ctx.fillRect(px + 3, py + ry, ts - 6, Math.max(1, Math.round(ts * 0.1)));
+              }
+            }
+          } else if (t.decor === 5) {
+            // Ancient weathered stone ruins
+            ctx.fillStyle = '#334155';
+            ctx.fillRect(px + Math.round(ts * 0.22), py + Math.round(ts * 0.42), Math.max(2, Math.round(ts * 0.2)), Math.max(3, Math.round(ts * 0.36)));
+            ctx.fillRect(px + Math.round(ts * 0.56), py + Math.round(ts * 0.52), Math.max(2, Math.round(ts * 0.22)), Math.max(2, Math.round(ts * 0.26)));
+            ctx.fillStyle = '#cbd5e1';
+            ctx.fillRect(px + Math.round(ts * 0.22), py + Math.round(ts * 0.42), Math.max(2, Math.round(ts * 0.2)), 2);
+            ctx.fillRect(px + Math.round(ts * 0.56), py + Math.round(ts * 0.52), Math.max(2, Math.round(ts * 0.22)), 1);
+          } else if (t.decor === 6) {
+            // Foothill rocky scree boulders
+            ctx.fillStyle = t.biome === 'volcanic' ? '#1c1917' : '#475569';
+            ctx.fillRect(px + Math.round(ts * 0.20), py + Math.round(ts * 0.48), Math.max(3, Math.round(ts * 0.26)), Math.max(2, Math.round(ts * 0.22)));
+            ctx.fillRect(px + Math.round(ts * 0.54), py + Math.round(ts * 0.28), Math.max(2, Math.round(ts * 0.22)), Math.max(2, Math.round(ts * 0.2)));
+            ctx.fillStyle = t.biome === 'volcanic' ? '#57534e' : '#94a3b8';
+            ctx.fillRect(px + Math.round(ts * 0.20), py + Math.round(ts * 0.48), Math.max(2, Math.round(ts * 0.2)), 1);
+          } else if (t.decor === 7) {
+            // Coastal driftwood & tiny pearl shells
+            ctx.fillStyle = '#92400e';
+            ctx.fillRect(px + Math.round(ts * 0.22), py + Math.round(ts * 0.55), Math.max(4, Math.round(ts * 0.42)), 2);
+            ctx.fillStyle = '#fef3c7';
+            ctx.fillRect(px + Math.round(ts * 0.68), py + Math.round(ts * 0.35), 2, 2);
+          } else if (t.decor === 8) {
+            if (t.biome === 'arid') {
+              // Saguaro desert cactus!
+              ctx.fillStyle = '#15803d';
+              ctx.fillRect(px + Math.round(ts * 0.45), py + Math.round(ts * 0.26), 2, Math.max(4, Math.round(ts * 0.48)));
+              ctx.fillRect(px + Math.round(ts * 0.3), py + Math.round(ts * 0.38), 2, 3);
+              ctx.fillRect(px + Math.round(ts * 0.6), py + Math.round(ts * 0.35), 2, 3);
+            } else if (t.biome === 'tundra') {
+              // Frosted ice crystal / snow shrub
+              ctx.fillStyle = '#38bdf8';
+              ctx.fillRect(px + Math.round(ts * 0.42), py + Math.round(ts * 0.34), Math.max(2, Math.round(ts * 0.18)), Math.max(3, Math.round(ts * 0.36)));
+              ctx.fillStyle = '#e0f2fe';
+              ctx.fillRect(px + Math.round(ts * 0.42), py + Math.round(ts * 0.34), 2, 2);
+            } else {
+              // Young meadow sapling / bush
+              ctx.fillStyle = '#365314';
+              ctx.fillRect(px + Math.round(ts * 0.44), py + Math.round(ts * 0.54), 2, 3);
+              ctx.fillStyle = '#65a30d';
+              ctx.fillRect(px + Math.round(ts * 0.36), py + Math.round(ts * 0.38), Math.max(3, Math.round(ts * 0.28)), Math.max(3, Math.round(ts * 0.22)));
+            }
           }
         }
 
-        // Oriented roads & timber/stone bridges
+        // Oriented roads & multi-arch timber/stone bridges
         if (t.bridge) {
           const bU = y > 0 && (tiles[tileIndex(x, y - 1)].road || tiles[tileIndex(x, y - 1)].bridge);
           const bD = y < MAP_HEIGHT - 1 && (tiles[tileIndex(x, y + 1)].road || tiles[tileIndex(x, y + 1)].bridge);
@@ -376,11 +534,22 @@ export class GameRenderer {
               ctx.fillStyle = '#92714d';
               ctx.fillRect(px + 2, py, ts - 4, ts);
             }
+            // Bridge stone pilings & center lane dash
+            if (ts >= 12) {
+              ctx.fillStyle = '#334155';
+              ctx.fillRect(px + 1, py + Math.round(ts * 0.44), 2, Math.round(ts * 0.18));
+              ctx.fillRect(px + ts - 3, py + Math.round(ts * 0.44), 2, Math.round(ts * 0.18));
+              ctx.fillStyle = '#e2e8f0';
+              ctx.fillRect(px + Math.round(ts * 0.48), py + Math.round(ts * 0.22), Math.max(1, Math.round(ts * 0.08)), Math.round(ts * 0.52));
+            }
           } else {
-            // Crisp horizontal road bridge with steel/stone guardrails and support piers
+            // Crisp horizontal road bridge with steel/stone guardrails & stone piers dropping into water
+            ctx.fillStyle = '#334155';
+            ctx.fillRect(px + Math.round(ts * 0.2), py + Math.round(ts * 0.85), Math.max(2, Math.round(ts * 0.16)), Math.max(2, Math.round(ts * 0.18)));
+            ctx.fillRect(px + Math.round(ts * 0.65), py + Math.round(ts * 0.85), Math.max(2, Math.round(ts * 0.16)), Math.max(2, Math.round(ts * 0.18)));
             ctx.fillStyle = '#475569';
             ctx.fillRect(px, py + Math.round(ts * 0.12), ts, Math.round(ts * 0.76));
-            ctx.fillStyle = '#8b9bb4';
+            ctx.fillStyle = '#cbd5e1';
             ctx.fillRect(px, py + Math.round(ts * 0.1), ts, Math.max(2, Math.round(ts * 0.1)));
             ctx.fillRect(px, py + Math.round(ts * 0.8), ts, Math.max(2, Math.round(ts * 0.1)));
             ctx.fillStyle = '#e2e8f0';
@@ -566,28 +735,111 @@ export class GameRenderer {
             ctx.fillRect(px + Math.round(ts * 0.44), py + Math.round(ts * 0.64), 2, 2);
           }
         } else if (t.terrain === 'mountain' && atlas) {
-          ctx.fillStyle = 'rgba(15, 23, 35, 0.28)';
+          ctx.fillStyle = 'rgba(15, 23, 35, 0.30)';
           ctx.beginPath();
-          ctx.ellipse(px + ts * 0.52, py + ts * 0.84, ts * 0.45, ts * 0.16, 0, 0, Math.PI * 2);
+          ctx.ellipse(px + ts * 0.52, py + ts * 0.84, ts * 0.46, ts * 0.17, 0, 0, Math.PI * 2);
           ctx.fill();
           ctx.drawImage(atlas.mountain, px - 1, py - 2, ts + 2, ts + 2);
-          // Crisp alpine snowcap shimmer on northern & selected high peaks
-          if ((y < MAP_HEIGHT * 0.34 || (x + y * 3) % 5 === 0) && ts >= 12) {
-            ctx.fillStyle = 'rgba(241, 245, 249, 0.88)';
+          // Biome-specific mountain tint + sunlit crest / snowcap / volcanic crater glow!
+          if (t.biome === 'volcanic') {
+            ctx.fillStyle = 'rgba(41, 37, 36, 0.45)';
+            ctx.fillRect(px + 1, py + 2, ts - 2, ts - 3);
+            if ((x + y * 3) % 4 === 0 && ts >= 10) {
+              const lava = 0.65 + 0.35 * Math.sin(this.animTime * 4 + x + y);
+              ctx.fillStyle = `rgba(249, 115, 22, ${lava})`;
+              ctx.fillRect(px + Math.round(ts * 0.40), py + Math.round(ts * 0.08), Math.max(3, Math.round(ts * 0.22)), Math.max(2, Math.round(ts * 0.14)));
+              ctx.fillStyle = '#fde047';
+              ctx.fillRect(px + Math.round(ts * 0.45), py + Math.round(ts * 0.08), Math.max(2, Math.round(ts * 0.12)), 2);
+            }
+          } else if (t.biome === 'arid') {
+            // Sunlit red-ochre sandstone mesa Mesa tint
+            ctx.fillStyle = 'rgba(194, 112, 54, 0.34)';
+            ctx.fillRect(px + 2, py + 2, ts - 4, ts - 4);
+          } else if (
+            (t.biome === 'tundra' || t.biome === 'highland' || t.elevation > 0.64 || y < MAP_HEIGHT * 0.34 || (x + y * 3) % 5 === 0) &&
+            ts >= 10
+          ) {
+            ctx.fillStyle = t.biome === 'tundra' ? 'rgba(248, 250, 252, 0.94)' : 'rgba(241, 245, 249, 0.88)';
             ctx.beginPath();
             ctx.moveTo(px + ts * 0.5, py);
-            ctx.lineTo(px + ts * 0.34, py + ts * 0.28);
-            ctx.lineTo(px + ts * 0.66, py + ts * 0.28);
+            ctx.lineTo(px + ts * 0.30, py + ts * 0.30);
+            ctx.lineTo(px + ts * 0.70, py + ts * 0.30);
             ctx.closePath();
             ctx.fill();
           }
         } else if (t.terrain === 'forest' && atlas) {
-          ctx.fillStyle = 'rgba(15, 28, 22, 0.24)';
+          ctx.fillStyle = 'rgba(15, 28, 22, 0.26)';
           ctx.beginPath();
-          ctx.ellipse(px + ts * 0.5, py + ts * 0.82, ts * 0.34, ts * 0.12, 0, 0, Math.PI * 2);
+          ctx.ellipse(px + ts * 0.5, py + ts * 0.82, ts * 0.38, ts * 0.13, 0, 0, Math.PI * 2);
           ctx.fill();
-          const tree = (x + y) % 2 === 0 ? atlas.tree1 : atlas.tree2;
-          ctx.drawImage(tree, px + 1, py - 1, ts - 2, ts - 2);
+          if (t.biome === 'arid') {
+            // Oasis Palm Grove silhouette!
+            ctx.fillStyle = '#92400e';
+            ctx.fillRect(px + Math.round(ts * 0.45), py + Math.round(ts * 0.40), Math.max(2, Math.round(ts * 0.12)), Math.max(4, Math.round(ts * 0.42)));
+            ctx.fillStyle = '#15803d';
+            ctx.fillRect(px + Math.round(ts * 0.20), py + Math.round(ts * 0.24), Math.max(5, Math.round(ts * 0.6)), Math.max(3, Math.round(ts * 0.22)));
+            ctx.fillStyle = '#4ade80';
+            ctx.fillRect(px + Math.round(ts * 0.26), py + Math.round(ts * 0.18), Math.max(4, Math.round(ts * 0.48)), Math.max(2, Math.round(ts * 0.14)));
+          } else {
+            const tree = (x + y) % 2 === 0 ? atlas.tree1 : atlas.tree2;
+            ctx.drawImage(tree, px + 1, py - 1, ts - 2, ts - 2);
+            if (ts >= 15 && (x * 5 + y * 3) % 3 === 0) {
+              // Secondary overlapping woodland canopy for dense organic forests
+              ctx.drawImage(tree, px + Math.round(ts * 0.22), py + Math.round(ts * 0.12), Math.round(ts * 0.68), Math.round(ts * 0.68));
+            }
+            if (t.biome === 'tundra' && ts >= 10) {
+              // Crisp snow cap resting on northern pine boughs
+              ctx.fillStyle = 'rgba(248, 250, 252, 0.85)';
+              ctx.fillRect(px + Math.round(ts * 0.34), py + Math.round(ts * 0.08), Math.max(3, Math.round(ts * 0.32)), Math.max(2, Math.round(ts * 0.18)));
+            } else if (t.biome === 'volcanic') {
+              ctx.fillStyle = 'rgba(41, 37, 36, 0.42)';
+              ctx.fillRect(px + 2, py + 1, ts - 4, ts - 3);
+            }
+          }
+        } else if (t.landmark && !t.building) {
+          // Iconic non-blocking cartographic map landmarks!
+          if (t.landmark === 'lighthouse') {
+            ctx.fillStyle = '#1a1116';
+            ctx.fillRect(px + Math.round(ts * 0.34), py + Math.round(ts * 0.20), Math.max(4, Math.round(ts * 0.32)), Math.max(6, Math.round(ts * 0.68)));
+            ctx.fillStyle = '#f8fafc';
+            ctx.fillRect(px + Math.round(ts * 0.38), py + Math.round(ts * 0.24), Math.max(2, Math.round(ts * 0.24)), Math.max(5, Math.round(ts * 0.60)));
+            ctx.fillStyle = '#e43b44';
+            ctx.fillRect(px + Math.round(ts * 0.38), py + Math.round(ts * 0.44), Math.max(2, Math.round(ts * 0.24)), Math.max(2, Math.round(ts * 0.16)));
+            ctx.fillStyle = '#fde047';
+            ctx.fillRect(px + Math.round(ts * 0.38), py + Math.round(ts * 0.16), Math.max(2, Math.round(ts * 0.24)), Math.max(2, Math.round(ts * 0.14)));
+            // Rotating lighthouse beam sweeping across nearby waters
+            const beamAng = this.animTime * 1.4 + x;
+            ctx.save();
+            ctx.fillStyle = 'rgba(254, 240, 138, 0.16)';
+            ctx.beginPath();
+            ctx.moveTo(px + ts * 0.5, py + ts * 0.22);
+            ctx.arc(px + ts * 0.5, py + ts * 0.22, ts * 2.8, beamAng - 0.24, beamAng + 0.24);
+            ctx.closePath();
+            ctx.fill();
+            ctx.restore();
+          } else if (t.landmark === 'oilfield') {
+            // Desert/Volcanic oil derrick silhouette
+            ctx.fillStyle = '#1e293b';
+            ctx.fillRect(px + Math.round(ts * 0.32), py + Math.round(ts * 0.66), Math.max(5, Math.round(ts * 0.38)), Math.max(2, Math.round(ts * 0.18)));
+            ctx.fillRect(px + Math.round(ts * 0.42), py + Math.round(ts * 0.24), Math.max(2, Math.round(ts * 0.18)), Math.max(4, Math.round(ts * 0.44)));
+            ctx.fillStyle = '#feae34';
+            ctx.fillRect(px + Math.round(ts * 0.36), py + Math.round(ts * 0.26), Math.max(4, Math.round(ts * 0.32)), 2);
+          } else if (t.landmark === 'pass') {
+            // Twin stone pass gatehouse pillars
+            ctx.fillStyle = '#475569';
+            ctx.fillRect(px + Math.round(ts * 0.16), py + Math.round(ts * 0.32), Math.max(2, Math.round(ts * 0.2)), Math.max(4, Math.round(ts * 0.48)));
+            ctx.fillRect(px + Math.round(ts * 0.64), py + Math.round(ts * 0.32), Math.max(2, Math.round(ts * 0.2)), Math.max(4, Math.round(ts * 0.48)));
+            ctx.fillStyle = '#cbd5e1';
+            ctx.fillRect(px + Math.round(ts * 0.16), py + Math.round(ts * 0.32), Math.max(2, Math.round(ts * 0.2)), 2);
+            ctx.fillRect(px + Math.round(ts * 0.64), py + Math.round(ts * 0.32), Math.max(2, Math.round(ts * 0.2)), 2);
+          } else if (t.landmark === 'ruin') {
+            // Ancient temple columns
+            ctx.fillStyle = '#475569';
+            ctx.fillRect(px + Math.round(ts * 0.22), py + Math.round(ts * 0.30), Math.max(2, Math.round(ts * 0.18)), Math.max(4, Math.round(ts * 0.50)));
+            ctx.fillRect(px + Math.round(ts * 0.58), py + Math.round(ts * 0.34), Math.max(2, Math.round(ts * 0.18)), Math.max(4, Math.round(ts * 0.46)));
+            ctx.fillStyle = '#e2e8f0';
+            ctx.fillRect(px + Math.round(ts * 0.20), py + Math.round(ts * 0.26), Math.max(6, Math.round(ts * 0.58)), 2);
+          }
         }
 
         // Connected 16-bit fortified border wall block!
@@ -974,7 +1226,28 @@ export class GameRenderer {
         const me = this.engine.localFactionId;
         const ht = tiles[tileIndex(x, y)];
         if (ht.terrain !== 'water') {
-          const tName = ht.terrain === 'mountain' ? 'کوه' : ht.terrain === 'forest' ? 'جنگل' : ht.bridge ? 'پل' : 'دشت';
+          const grassName =
+            ht.biome === 'arid'
+              ? 'کویر'
+              : ht.biome === 'tundra'
+              ? 'برفراز'
+              : ht.biome === 'volcanic'
+              ? 'بازالت'
+              : ht.biome === 'wetland'
+              ? 'تالاب'
+              : ht.decor === 4
+              ? 'مزرعه'
+              : 'دشت';
+          const tName =
+            ht.terrain === 'mountain'
+              ? 'کوه'
+              : ht.terrain === 'forest'
+              ? ht.biome === 'arid'
+                ? 'نخلستان'
+                : 'جنگل'
+              : ht.bridge
+              ? 'پل'
+              : grassName;
           const status = ht.empTimer > 0 ? ' · EMP' : ht.fireTimer > 0 ? ' · آتش' : '';
           let badge = `${tName} · ×${ht.defenseBonus.toFixed(1)}${status}`;
           let ratioColor = '#cbd5e1';
@@ -1581,10 +1854,22 @@ export class GameRenderer {
           const t = tiles[ti];
           if (t.terrain === 'water') {
             const d = depth[ti];
-            if (d === 1) bctx.fillStyle = '#48b2e2';
-            else if (d === 2) bctx.fillStyle = '#2072ab';
-            else if (d === 3) bctx.fillStyle = '#155182';
-            else continue;
+            if (this.engine.mapId === 'arctic') {
+              if (d === 1) bctx.fillStyle = '#67e8f9';
+              else if (d === 2) bctx.fillStyle = '#155e75';
+              else if (d === 3) bctx.fillStyle = '#164e63';
+              else continue;
+            } else if (this.engine.mapId === 'volcanic') {
+              if (d === 1) bctx.fillStyle = '#2dd4bf';
+              else if (d === 2) bctx.fillStyle = '#1e293b';
+              else if (d === 3) bctx.fillStyle = '#0f172a';
+              else continue;
+            } else {
+              if (d === 1) bctx.fillStyle = '#48b2e2';
+              else if (d === 2) bctx.fillStyle = '#2072ab';
+              else if (d === 3) bctx.fillStyle = '#155182';
+              else continue;
+            }
             bctx.fillRect(Math.floor(x * sx), Math.floor(y * sy), Math.ceil(sx), Math.ceil(sy));
             continue;
           }
@@ -1592,10 +1877,20 @@ export class GameRenderer {
           else if (t.owner === 2) bctx.fillStyle = '#00f5b0';
           else if (t.owner === 3) bctx.fillStyle = '#e43b44';
           else if (t.owner === 4) bctx.fillStyle = '#feae34';
-          else if (t.terrain === 'mountain') bctx.fillStyle = '#6c655c';
-          else if (t.terrain === 'forest') bctx.fillStyle = '#4c7e3b';
+          else if (t.terrain === 'mountain') bctx.fillStyle = t.biome === 'tundra' ? '#cbd5e1' : t.biome === 'volcanic' ? '#44403c' : '#6c655c';
+          else if (t.terrain === 'forest') bctx.fillStyle = t.biome === 'arid' ? '#22c55e' : '#4c7e3b';
+          else if (t.road) bctx.fillStyle = '#94a3b8';
+          else if (t.biome === 'arid') bctx.fillStyle = '#d4af64';
+          else if (t.biome === 'tundra') bctx.fillStyle = '#cfe4f2';
+          else if (t.biome === 'volcanic') bctx.fillStyle = '#524b54';
+          else if (t.biome === 'wetland') bctx.fillStyle = '#3c8056';
           else bctx.fillStyle = '#89b066';
           bctx.fillRect(Math.floor(x * sx), Math.floor(y * sy), Math.ceil(sx), Math.ceil(sy));
+
+          if (t.landmark && t.owner === 0) {
+            bctx.fillStyle = '#fef08a';
+            bctx.fillRect(Math.floor(x * sx), Math.floor(y * sy), Math.max(2, Math.ceil(sx)), Math.max(2, Math.ceil(sy)));
+          }
 
           if (t.garrisonTroops > 0) {
             bctx.fillStyle = '#ffffff';

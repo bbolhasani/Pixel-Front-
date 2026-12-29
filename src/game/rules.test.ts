@@ -40,8 +40,8 @@ function makeFactions(): Record<FactionId, FactionState> {
   return { 0: mk(0), 1: mk(1), 2: mk(2), 3: mk(3), 4: mk(4) };
 }
 
-test('map generation creates fair open spawns and exact tile count for all maps', () => {
-  for (const mapId of ['river', 'islands', 'continent'] as const) {
+test('map generation creates fair open spawns, biomes, landmarks, and exact tile count for all maps', () => {
+  for (const mapId of ['river', 'islands', 'continent', 'desert', 'arctic', 'volcanic'] as const) {
     const gm = generateMap(mapId, 123);
     assert.equal(gm.tiles.length, MAP_WIDTH * MAP_HEIGHT);
     assert.ok(gm.totalLandTiles > 300, `Expected substantial land on ${mapId}`);
@@ -56,6 +56,24 @@ test('map generation creates fair open spawns and exact tile count for all maps'
       assert.equal(owned, 21, `Each faction should start with 21 tiles on ${mapId}`);
       const barracksCount = gm.tiles.filter((t) => t.owner === fid && t.building === 'barracks').length;
       assert.equal(barracksCount, 1, `Each faction should start with 1 barracks on ${mapId}`);
+    }
+
+    const landmarks = gm.tiles.filter((t) => t.landmark !== undefined);
+    assert.ok(landmarks.length >= 2, `Expected strategic landmarks on ${mapId}`);
+    const decorated = gm.tiles.filter((t) => t.decor > 0);
+    assert.ok(decorated.length > 40, `Expected rich micro-decor details on ${mapId}`);
+    assert.ok(
+      gm.tiles.some((t) => t.elevation > 0.35),
+      `Expected varied elevation relief on ${mapId}`
+    );
+
+    if (mapId === 'desert') {
+      assert.ok(gm.tiles.some((t) => t.biome === 'arid'), 'Desert map must contain arid biome');
+      assert.ok(gm.tiles.some((t) => t.biome === 'meadow'), 'Desert map must contain green oases');
+    } else if (mapId === 'arctic') {
+      assert.ok(gm.tiles.some((t) => t.biome === 'tundra'), 'Arctic map must contain tundra biome');
+    } else if (mapId === 'volcanic') {
+      assert.ok(gm.tiles.some((t) => t.biome === 'volcanic'), 'Volcanic map must contain volcanic biome');
     }
   }
 });

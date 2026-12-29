@@ -384,11 +384,23 @@ export const PxSkull: React.FC<IconProps> = ({ className = 'w-8 h-8' }) => (
 export const PxMapThumb: React.FC<{ id: MapId }> = ({ id }) => (
   <svg
     viewBox="0 0 24 14"
-    className="w-full h-8 pixel-canvas border border-[#3f2631]"
+    className="w-full h-7 sm:h-8 pixel-canvas border border-[#3f2631]"
     shapeRendering="crispEdges"
     aria-hidden="true"
   >
-    <rect width="24" height="14" fill="#155182" />
+    <rect
+      width="24"
+      height="14"
+      fill={
+        id === 'arctic'
+          ? '#163b5e'
+          : id === 'volcanic'
+          ? '#1c1824'
+          : id === 'desert'
+          ? '#194f72'
+          : '#155182'
+      }
+    />
     {id === 'river' && (
       <>
         <rect x="1" y="1" width="8" height="12" fill="#4f9b45" />
@@ -396,6 +408,8 @@ export const PxMapThumb: React.FC<{ id: MapId }> = ({ id }) => (
         <rect x="10" y="5" width="4" height="4" fill="#63c74d" />
         <rect x="8" y="3" width="8" height="1" fill="#94a3b8" />
         <rect x="8" y="10" width="8" height="1" fill="#94a3b8" />
+        <rect x="6" y="6" width="1" height="2" fill="#6b7280" />
+        <rect x="17" y="6" width="1" height="2" fill="#6b7280" />
         <rect x="2" y="2" width="2" height="2" fill="#00f5b0" />
         <rect x="20" y="2" width="2" height="2" fill="#e43b44" />
         <rect x="2" y="10" width="2" height="2" fill="#00a8f0" />
@@ -409,6 +423,7 @@ export const PxMapThumb: React.FC<{ id: MapId }> = ({ id }) => (
         <rect x="2" y="8" width="6" height="5" fill="#4f9b45" />
         <rect x="16" y="8" width="6" height="5" fill="#4f9b45" />
         <rect x="9" y="4" width="6" height="6" fill="#63c74d" />
+        <rect x="11" y="6" width="2" height="2" fill="#94a3b8" />
         <rect x="11" y="1" width="2" height="2" fill="#7ec964" />
         <rect x="11" y="11" width="2" height="2" fill="#7ec964" />
         <rect x="3" y="2" width="2" height="2" fill="#00f5b0" />
@@ -429,6 +444,56 @@ export const PxMapThumb: React.FC<{ id: MapId }> = ({ id }) => (
         <rect x="18" y="2" width="2" height="2" fill="#e43b44" />
         <rect x="4" y="10" width="2" height="2" fill="#00a8f0" />
         <rect x="18" y="10" width="2" height="2" fill="#feae34" />
+      </>
+    )}
+    {id === 'desert' && (
+      <>
+        <rect x="1" y="1" width="22" height="12" fill="#d9a452" />
+        <rect x="3" y="2" width="18" height="10" fill="#c79244" />
+        {/* Oasis rings */}
+        <rect x="9" y="4" width="6" height="6" fill="#5da645" />
+        <rect x="10" y="5" width="4" height="4" fill="#2088a6" />
+        <rect x="11" y="6" width="2" height="2" fill="#5da645" />
+        {/* Mesa ridges */}
+        <rect x="6" y="4" width="2" height="2" fill="#9c5a3c" />
+        <rect x="16" y="8" width="2" height="2" fill="#9c5a3c" />
+        <rect x="2" y="2" width="2" height="2" fill="#00f5b0" />
+        <rect x="20" y="2" width="2" height="2" fill="#e43b44" />
+        <rect x="2" y="10" width="2" height="2" fill="#00a8f0" />
+        <rect x="20" y="10" width="2" height="2" fill="#feae34" />
+      </>
+    )}
+    {id === 'arctic' && (
+      <>
+        <rect x="1" y="1" width="9" height="12" fill="#c8dceb" />
+        <rect x="14" y="1" width="9" height="12" fill="#c8dceb" />
+        <rect x="10" y="4" width="4" height="6" fill="#dcebf7" />
+        {/* Ice bridges & fjord */}
+        <rect x="9" y="3" width="6" height="1" fill="#8bb2cc" />
+        <rect x="9" y="10" width="6" height="1" fill="#8bb2cc" />
+        <rect x="7" y="6" width="2" height="2" fill="#6d8ea8" />
+        <rect x="15" y="6" width="2" height="2" fill="#6d8ea8" />
+        <rect x="2" y="2" width="2" height="2" fill="#00f5b0" />
+        <rect x="20" y="2" width="2" height="2" fill="#e43b44" />
+        <rect x="2" y="10" width="2" height="2" fill="#00a8f0" />
+        <rect x="20" y="10" width="2" height="2" fill="#feae34" />
+      </>
+    )}
+    {id === 'volcanic' && (
+      <>
+        {/* Basalt ring */}
+        <rect x="1" y="1" width="22" height="12" fill="#4f4854" />
+        {/* Inner caldera sea */}
+        <rect x="7" y="3" width="10" height="8" fill="#1c1824" />
+        {/* Magma citadel island + bridges */}
+        <rect x="9" y="4" width="6" height="6" fill="#63535b" />
+        <rect x="11" y="6" width="2" height="2" fill="#f97316" />
+        <rect x="6" y="6" width="2" height="2" fill="#7c8798" />
+        <rect x="16" y="6" width="2" height="2" fill="#7c8798" />
+        <rect x="2" y="2" width="2" height="2" fill="#00f5b0" />
+        <rect x="20" y="2" width="2" height="2" fill="#e43b44" />
+        <rect x="2" y="10" width="2" height="2" fill="#00a8f0" />
+        <rect x="20" y="10" width="2" height="2" fill="#feae34" />
       </>
     )}
   </svg>

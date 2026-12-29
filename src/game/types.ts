@@ -1,6 +1,10 @@
 export type GamePhase = 'title' | 'heroSelect' | 'playing' | 'paused' | 'victory' | 'defeat';
 
-export type MapId = 'islands' | 'river' | 'continent';
+export type MapId = 'islands' | 'river' | 'continent' | 'desert' | 'arctic' | 'volcanic';
+
+export type BiomeId = 'meadow' | 'highland' | 'wetland' | 'arid' | 'tundra' | 'volcanic';
+
+export type MapLandmark = 'lighthouse' | 'ruin' | 'oilfield' | 'pass';
 
 export type Difficulty = 'easy' | 'normal' | 'hard';
 
@@ -767,9 +771,12 @@ export interface MapOption {
 }
 
 export const MAP_OPTIONS: MapOption[] = [
-  { id: 'river', name: 'دره رودخانه', desc: 'پل‌ها و شهرهای مرکزی' },
-  { id: 'islands', name: 'جزایر سه‌گانه', desc: 'نبردهای دریایی و اسکله' },
-  { id: 'continent', name: 'قاره بزرگ', desc: 'دشت‌های وسیع و رشته‌کوه' },
+  { id: 'river', name: 'دره رودخانه', desc: 'پل‌ها، مزارع و دلتاهای آبی' },
+  { id: 'islands', name: 'جزایر سه‌گانه', desc: 'فانوس دریایی، مرجان و نبرد ناوگان' },
+  { id: 'continent', name: 'قاره بزرگ', desc: 'رشته‌کوه، گردنه‌ها و دریاچه مرکزی' },
+  { id: 'desert', name: 'واحه کویری', desc: 'تپه‌های شنی، واحه نخل و میدان نفتی' },
+  { id: 'arctic', name: 'تنگه یخبندان', desc: 'یخچال‌های قطبی و گذرگاه‌های یخی' },
+  { id: 'volcanic', name: 'حلقه آتش', desc: 'دهانه آتشفشان، بازالت و جزیره دژ' },
 ];
 
 export interface DifficultyOption {
@@ -804,7 +811,10 @@ export interface Tile {
   garrisonTroops: number; // stationed border army ready to auto-counterattack!
   hasWall: boolean;       // player/bot-built fortified border wall block
   wallHp: number;         // 0..WALL_MAX_HP; blocks enemy passage until breached
-  decor: 0 | 1 | 2 | 3 | 4; // 0=none, 1=flowers, 2=pebbles, 3=tuft, 4=sand/meadow patch
+  decor: 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8; // 0=none, 1=flowers, 2=pebbles, 3=tuft/reeds, 4=crop/meadow/dune/snow, 5=ruin, 6=rock scree, 7=driftwood/shell, 8=sapling/cactus/ice
+  biome: BiomeId;
+  elevation: number; // 0..1 continuous relief height for contours & shading
+  landmark?: MapLandmark;
 }
 
 export interface FactionState {

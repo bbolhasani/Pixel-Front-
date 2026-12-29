@@ -285,16 +285,16 @@ export const MultiplayerModal: React.FC<MultiplayerModalProps> = ({
             </div>
 
             {tab === 'create' && (
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              <div className="flex flex-col gap-2">
                 <div className="flex flex-col gap-1">
                   <span className="text-xs font-semibold text-slate-300">نقشه</span>
-                  <div className="grid grid-cols-3 gap-1">
+                  <div className="grid grid-cols-3 gap-1.5">
                     {MAP_OPTIONS.map((m) => (
                       <button
                         key={m.id}
                         type="button"
                         onClick={() => setSelectedMap(m.id)}
-                        className={`tactical-btn px-1 py-1.5 text-[10px] font-bold cursor-pointer whitespace-nowrap ${
+                        className={`tactical-btn px-1.5 py-1.5 text-[10px] font-bold cursor-pointer whitespace-nowrap ${
                           selectedMap === m.id
                             ? 'bg-[#008fd0] text-white'
                             : 'bg-[#142333] text-slate-300'
@@ -307,13 +307,13 @@ export const MultiplayerModal: React.FC<MultiplayerModalProps> = ({
                 </div>
                 <div className="flex flex-col gap-1">
                   <span className="text-xs font-semibold text-slate-300">سختی ربات‌ها</span>
-                  <div className="grid grid-cols-3 gap-1">
+                  <div className="grid grid-cols-3 gap-1.5">
                     {DIFFICULTY_OPTIONS.map((d) => (
                       <button
                         key={d.id}
                         type="button"
                         onClick={() => setSelectedDiff(d.id)}
-                        className={`tactical-btn px-1 py-1.5 text-[10px] font-bold cursor-pointer whitespace-nowrap ${
+                        className={`tactical-btn px-1.5 py-1.5 text-[10px] font-bold cursor-pointer whitespace-nowrap ${
                           selectedDiff === d.id
                             ? 'bg-[#feae34] text-[#26161d]'
                             : 'bg-[#142333] text-slate-300'
@@ -535,7 +535,7 @@ export const MultiplayerModal: React.FC<MultiplayerModalProps> = ({
 
             {/* Host Controls: Map & Difficulty */}
             {isHost ? (
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              <div className="flex flex-col gap-2">
                 <div className="flex flex-col gap-1">
                   <span className="text-[10px] font-semibold text-slate-300">نقشه اتاق</span>
                   <div className="grid grid-cols-3 gap-1">
@@ -544,7 +544,7 @@ export const MultiplayerModal: React.FC<MultiplayerModalProps> = ({
                         key={m.id}
                         type="button"
                         onClick={() => onUpdateLobby({ mapId: m.id })}
-                        className={`tactical-btn px-1 py-1 text-[10px] font-bold cursor-pointer ${
+                        className={`tactical-btn px-1.5 py-1 text-[10px] font-bold cursor-pointer whitespace-nowrap ${
                           lobby.mapId === m.id
                             ? 'bg-[#008fd0] text-white'
                             : 'bg-[#142333] text-slate-300'
@@ -565,7 +565,7 @@ export const MultiplayerModal: React.FC<MultiplayerModalProps> = ({
                         key={d.id}
                         type="button"
                         onClick={() => onUpdateLobby({ difficulty: d.id })}
-                        className={`tactical-btn px-1 py-1 text-[10px] font-bold cursor-pointer ${
+                        className={`tactical-btn px-1.5 py-1 text-[10px] font-bold cursor-pointer whitespace-nowrap ${
                           lobby.difficulty === d.id
                             ? 'bg-[#feae34] text-[#26161d]'
                             : 'bg-[#142333] text-slate-300'

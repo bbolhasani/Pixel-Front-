@@ -41,7 +41,7 @@ const MAX_ROOMS = 40;
 const ROOM_CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 const ROOM_CODE_RE = /^[A-Z0-9]{4}$/;
 
-const VALID_MAPS = new Set<MapId>(['river', 'islands', 'continent']);
+const VALID_MAPS = new Set<MapId>(['river', 'islands', 'continent', 'desert', 'arctic', 'volcanic']);
 const VALID_DIFFS = new Set<Difficulty>(['easy', 'normal', 'hard']);
 const VALID_HEROES = new Set<HeroId>(Object.keys(HEROES) as HeroId[]);
 const VALID_BUILDINGS = new Set<BuildingType>(
