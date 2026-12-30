@@ -6,21 +6,11 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import express from 'express';
 import { WebSocket, WebSocketServer } from 'ws';
+import { applyAuthoritativeAction, sanitizeRoomText } from './src/game/actionValidator';
 import { GameEngine } from './src/game/engine';
-import { inBounds } from './src/game/mapGen';
 import {
-  AIRCRAFT_TYPES,
-  AircraftType,
-  BOMBS,
-  BombType,
-  BUILDING_CONFIG,
-  BuildingType,
   ChatMessage,
   ClientAction,
-  DEFENSES,
-  DefenseType,
-  DEPLOY_MODES,
-  DeployMode,
   Difficulty,
   FactionId,
   HEROES,
@@ -29,8 +19,6 @@ import {
   PLAYABLE_FACTIONS,
   RoomLobbyState,
   RoomPlayerInfo,
-  TECHS,
-  TechId,
 } from './src/game/types';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -44,14 +32,6 @@ const ROOM_CODE_RE = /^[A-Z0-9]{4}$/;
 const VALID_MAPS = new Set<MapId>(['river', 'islands', 'continent', 'desert', 'arctic', 'volcanic']);
 const VALID_DIFFS = new Set<Difficulty>(['easy', 'normal', 'hard']);
 const VALID_HEROES = new Set<HeroId>(Object.keys(HEROES) as HeroId[]);
-const VALID_BUILDINGS = new Set<BuildingType>(
-  (Object.keys(BUILDING_CONFIG) as BuildingType[]).filter((b) => b !== 'hq')
-);
-const VALID_BOMBS = new Set<BombType>(Object.keys(BOMBS) as BombType[]);
-const VALID_TECHS = new Set<TechId>(Object.keys(TECHS) as TechId[]);
-const VALID_DEPLOY_MODES = new Set<DeployMode>(Object.keys(DEPLOY_MODES) as DeployMode[]);
-const VALID_DEFENSES = new Set<DefenseType>(Object.keys(DEFENSES) as DefenseType[]);
-const VALID_AIRCRAFT = new Set<AircraftType>(Object.keys(AIRCRAFT_TYPES) as AircraftType[]);
 
 interface ServerPlayer {
   id: string;
@@ -83,15 +63,7 @@ interface RoomState {
 
 const rooms = new Map<string, RoomState>();
 
-function sanitizeText(raw: unknown, maxLen: number, fallback = ''): string {
-  if (typeof raw !== 'string') return fallback;
-  const cleaned = raw
-    .replace(/[\u0000-\u001F\u007F]/g, '')
-    .replace(/\s+/g, ' ')
-    .trim()
-    .slice(0, maxLen);
-  return cleaned || fallback;
-}
+const sanitizeText = sanitizeRoomText;
 
 function generateRoomCode(): string {
   for (let attempt = 0; attempt < 20; attempt++) {
@@ -261,155 +233,11 @@ function validateAndApplyAction(room: RoomState, player: ServerPlayer, action: u
   const engine = room.engine;
   if (!engine || room.phase !== 'playing') return;
 
-  const fid = player.slot;
-  let accepted = false;
-  let broadcastAction: ClientAction | null = null;
-
-  switch (act.type) {
-    case 'attack': {
-      const tx = Number((act as { tx?: unknown }).tx);
-      const ty = Number((act as { ty?: unknown }).ty);
-      const ratio = Number((act as { ratio?: unknown }).ratio);
-      if (Number.isInteger(tx) && Number.isInteger(ty) && inBounds(tx, ty) && Number.isFinite(ratio)) {
-        const safeRatio = Math.max(0.1, Math.min(0.95, ratio));
-        accepted = engine.launchAttack(fid, tx, ty, safeRatio);
-        if (accepted) broadcastAction = { type: 'attack', tx, ty, ratio: safeRatio };
-      }
-      break;
-    }
-    case 'deploy': {
-      const tx = Number((act as { tx?: unknown }).tx);
-      const ty = Number((act as { ty?: unknown }).ty);
-      const ratio = Number((act as { ratio?: unknown }).ratio);
-      const mode = (act as { mode?: unknown }).mode as DeployMode;
-      const rawAc = (act as { aircraftType?: unknown }).aircraftType;
-      const aircraftType =
-        mode === 'air' && typeof rawAc === 'string' && VALID_AIRCRAFT.has(rawAc as AircraftType)
-          ? (rawAc as AircraftType)
-          : undefined;
-      if (
-        Number.isInteger(tx) &&
-        Number.isInteger(ty) &&
-        inBounds(tx, ty) &&
-        Number.isFinite(ratio) &&
-        VALID_DEPLOY_MODES.has(mode)
-      ) {
-        const safeRatio = Math.max(0.1, Math.min(0.95, ratio));
-        accepted = engine.dispatchTroops(fid, tx, ty, safeRatio, mode, aircraftType);
-        if (accepted) broadcastAction = { type: 'deploy', tx, ty, ratio: safeRatio, mode, aircraftType };
-      }
-      break;
-    }
-    case 'garrison': {
-      const tx = Number((act as { tx?: unknown }).tx);
-      const ty = Number((act as { ty?: unknown }).ty);
-      const ratio = Number((act as { ratio?: unknown }).ratio);
-      if (Number.isInteger(tx) && Number.isInteger(ty) && inBounds(tx, ty) && Number.isFinite(ratio)) {
-        const safeRatio = Math.max(0.1, Math.min(0.85, ratio));
-        accepted = engine.deployGarrison(fid, tx, ty, safeRatio);
-        if (accepted) broadcastAction = { type: 'garrison', tx, ty, ratio: safeRatio };
-      }
-      break;
-    }
-    case 'recallGarrison': {
-      const tx = Number((act as { tx?: unknown }).tx);
-      const ty = Number((act as { ty?: unknown }).ty);
-      if (Number.isInteger(tx) && Number.isInteger(ty) && inBounds(tx, ty)) {
-        const tile = engine.tiles[ty * 96 + tx];
-        if (tile && tile.owner === fid && tile.garrisonTroops > 0) {
-          const ret = Math.round(tile.garrisonTroops);
-          engine.factions[fid].troops = Math.min(engine.factions[fid].maxTroops, engine.factions[fid].troops + ret);
-          tile.garrisonTroops = 0;
-          accepted = true;
-          broadcastAction = { type: 'recallGarrison', tx, ty };
-        }
-      }
-      break;
-    }
-    case 'build': {
-      const tx = Number((act as { tx?: unknown }).tx);
-      const ty = Number((act as { ty?: unknown }).ty);
-      const building = (act as { building?: unknown }).building as BuildingType;
-      const rawDef = (act as { defenseType?: unknown }).defenseType;
-      const defenseType =
-        building === 'defense' && typeof rawDef === 'string' && VALID_DEFENSES.has(rawDef as DefenseType)
-          ? (rawDef as DefenseType)
-          : undefined;
-      if (Number.isInteger(tx) && Number.isInteger(ty) && inBounds(tx, ty) && VALID_BUILDINGS.has(building)) {
-        accepted = engine.buildStructure(fid, tx, ty, building, defenseType);
-        if (accepted) broadcastAction = { type: 'build', tx, ty, building, defenseType };
-      }
-      break;
-    }
-    case 'wall': {
-      const tx = Number((act as { tx?: unknown }).tx);
-      const ty = Number((act as { ty?: unknown }).ty);
-      if (Number.isInteger(tx) && Number.isInteger(ty) && inBounds(tx, ty)) {
-        accepted = engine.buildWall(fid, tx, ty);
-        if (accepted) broadcastAction = { type: 'wall', tx, ty };
-      }
-      break;
-    }
-    case 'removeWall': {
-      const tx = Number((act as { tx?: unknown }).tx);
-      const ty = Number((act as { ty?: unknown }).ty);
-      if (Number.isInteger(tx) && Number.isInteger(ty) && inBounds(tx, ty)) {
-        accepted = engine.removeWall(fid, tx, ty);
-        if (accepted) broadcastAction = { type: 'removeWall', tx, ty };
-      }
-      break;
-    }
-    case 'missile': {
-      const tx = Number((act as { tx?: unknown }).tx);
-      const ty = Number((act as { ty?: unknown }).ty);
-      const countRaw = Number((act as { count?: unknown }).count);
-      const bombType = (act as { bombType?: unknown }).bombType as BombType;
-      const safeCount = countRaw === 5 ? 5 : countRaw === 3 ? 3 : 1;
-      if (Number.isInteger(tx) && Number.isInteger(ty) && inBounds(tx, ty) && VALID_BOMBS.has(bombType)) {
-        accepted = engine.launchMissile(fid, tx, ty, safeCount, bombType);
-        if (accepted) broadcastAction = { type: 'missile', tx, ty, count: safeCount, bombType };
-      }
-      break;
-    }
-    case 'ability': {
-      accepted = engine.triggerHeroAbilityFor(fid);
-      if (accepted) broadcastAction = { type: 'ability' };
-      break;
-    }
-    case 'tech': {
-      const techId = (act as { techId?: unknown }).techId as TechId;
-      if (VALID_TECHS.has(techId)) {
-        accepted = engine.unlockTech(techId, fid);
-        if (accepted) broadcastAction = { type: 'tech', techId };
-      }
-      break;
-    }
-    case 'ally': {
-      const targetId = Number((act as { targetId?: unknown }).targetId) as FactionId;
-      if (PLAYABLE_FACTIONS.includes(targetId) && targetId !== fid) {
-        engine.toggleAllianceFor(fid, targetId);
-        accepted = true;
-        broadcastAction = { type: 'ally', targetId };
-      }
-      break;
-    }
-    case 'ping': {
-      const tx = Number((act as { tx?: unknown }).tx);
-      const ty = Number((act as { ty?: unknown }).ty);
-      const label = sanitizeText((act as { label?: unknown }).label, 24, player.name);
-      if (Number.isInteger(tx) && Number.isInteger(ty) && inBounds(tx, ty)) {
-        engine.addPing(fid, tx, ty, label);
-        accepted = true;
-        broadcastAction = { type: 'ping', tx, ty, label };
-      }
-      break;
-    }
-  }
-
-  if (accepted && broadcastAction) {
+  const broadcastAction = applyAuthoritativeAction(engine, player.slot, player.name, action);
+  if (broadcastAction) {
     broadcastRoom(room, {
       type: 'game:action',
-      fromSlot: fid,
+      fromSlot: player.slot,
       action: broadcastAction,
     });
   }
@@ -491,7 +319,27 @@ async function startServer() {
   const server = http.createServer(app);
   const wss = new WebSocketServer({ server, path: '/ws', maxPayload: 16 * 1024 });
 
+  // Keepalive ping/pong so reverse proxies (Cloud Run / HTTPS tunnels) never drop idle lobby sockets
+  const aliveMap = new WeakMap<WebSocket, boolean>();
+  const pingInterval = setInterval(() => {
+    for (const client of wss.clients) {
+      if (aliveMap.get(client) === false) {
+        client.terminate();
+        continue;
+      }
+      aliveMap.set(client, false);
+      try {
+        client.ping();
+      } catch {
+        // ignore broken socket
+      }
+    }
+  }, 25_000);
+  wss.on('close', () => clearInterval(pingInterval));
+
   wss.on('connection', (ws) => {
+    aliveMap.set(ws, true);
+    ws.on('pong', () => aliveMap.set(ws, true));
     let activeRoom: RoomState | null = null;
     let activePlayer: ServerPlayer | null = null;
 

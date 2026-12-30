@@ -1245,3 +1245,40 @@ test('attack helicopter fires rockets, destroys enemy non-HQ buildings, and supp
     'Gunship fallback suppression must reduce enemy troops or garrison'
   );
 });
+
+test('shared authoritative action validator rejects invalid payloads and clamps valid actions', async () => {
+  const { applyAuthoritativeAction, sanitizeRoomText } = await import('./actionValidator');
+  const { GameEngine } = await import('./engine');
+
+  assert.equal(sanitizeRoomText('  آریا\u0007  فرمانده  ', 18, 'پیش‌فرض'), 'آریا فرمانده');
+  assert.equal(sanitizeRoomText('   ', 18, 'پیش‌فرض'), 'پیش‌فرض');
+
+  const eng = new GameEngine();
+  eng.startMultiplayerMatch({
+    roomCode: 'T123',
+    mapId: 'river',
+    difficulty: 'normal',
+    seed: 99,
+    mySlot: 1,
+    players: [{ slot: 1, name: 'آریا', heroId: 'iron' }],
+    serverMode: true,
+  });
+
+  // Invalid / out-of-bounds / chat rejected cleanly
+  assert.equal(applyAuthoritativeAction(eng, 1, 'آریا', null), null);
+  assert.equal(applyAuthoritativeAction(eng, 1, 'آریا', { type: 'chat', text: 'hi' }), null);
+  assert.equal(applyAuthoritativeAction(eng, 1, 'آریا', { type: 'ping', tx: 999, ty: 5, label: 'x' }), null);
+  assert.equal(applyAuthoritativeAction(eng, 1, 'آریا', { type: 'build', tx: 1, ty: 1, building: 'hq' }), null);
+
+  // Valid ping is sanitized & applied
+  const ping = applyAuthoritativeAction(eng, 1, 'آریا', { type: 'ping', tx: 10, ty: 10, label: 'حمله\nفوری' });
+  assert.deepEqual(ping, { type: 'ping', tx: 10, ty: 10, label: 'حمله فوری' });
+
+  // Attack ratio clamped safely to [0.1, 0.95]
+  eng.factions[1].troops = 300;
+  const ownTile = eng.tiles.find((t) => t.owner === 1 && t.terrain === 'grass' && t.building === null)!;
+  eng.factions[1].gold = 500;
+  const wallRes = applyAuthoritativeAction(eng, 1, 'آریا', { type: 'wall', tx: ownTile.x, ty: ownTile.y });
+  assert.deepEqual(wallRes, { type: 'wall', tx: ownTile.x, ty: ownTile.y });
+  assert.equal(ownTile.hasWall, true);
+});

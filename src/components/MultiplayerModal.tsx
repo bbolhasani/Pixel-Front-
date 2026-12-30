@@ -110,7 +110,14 @@ export const MultiplayerModal: React.FC<MultiplayerModalProps> = ({
 
   const myPlayer = lobby?.players.find((p) => p.id === lobby.myId) ?? null;
   const isHost = Boolean(lobby && lobby.hostId === lobby.myId);
-  const shareUrl = lobby ? `${window.location.origin}/?room=${lobby.code}` : '';
+  const canShareUrl =
+    typeof window !== 'undefined' &&
+    window.location.protocol !== 'file:' &&
+    Boolean(window.location.host);
+  const shareUrl =
+    lobby && canShareUrl
+      ? `${window.location.origin}${window.location.pathname}?room=${lobby.code}`
+      : '';
   const primaryLanUrl =
     lobby && networkInfo?.lanUrls?.[0] ? `${networkInfo.lanUrls[0]}/?room=${lobby.code}` : '';
 
@@ -398,19 +405,21 @@ export const MultiplayerModal: React.FC<MultiplayerModalProps> = ({
                     )}
                     {copiedKey === 'code' ? 'کپی شد' : 'کپی کد'}
                   </button>
-                  <button
-                    type="button"
-                    data-testid="mp-copy-link-btn"
-                    onClick={() => copyText(shareUrl, 'link')}
-                    className="tactical-btn px-2.5 py-1.5 bg-[#008fd0] hover:bg-[#19abeb] text-white text-xs font-bold flex items-center gap-1 cursor-pointer"
-                  >
-                    {copiedKey === 'link' ? (
-                      <Check className="w-3.5 h-3.5" />
-                    ) : (
-                      <Link2 className="w-3.5 h-3.5" />
-                    )}
-                    {copiedKey === 'link' ? 'کپی شد!' : 'لینک دعوت'}
-                  </button>
+                  {shareUrl && (
+                    <button
+                      type="button"
+                      data-testid="mp-copy-link-btn"
+                      onClick={() => copyText(shareUrl, 'link')}
+                      className="tactical-btn px-2.5 py-1.5 bg-[#008fd0] hover:bg-[#19abeb] text-white text-xs font-bold flex items-center gap-1 cursor-pointer"
+                    >
+                      {copiedKey === 'link' ? (
+                        <Check className="w-3.5 h-3.5" />
+                      ) : (
+                        <Link2 className="w-3.5 h-3.5" />
+                      )}
+                      {copiedKey === 'link' ? 'کپی شد!' : 'لینک دعوت'}
+                    </button>
+                  )}
                 </div>
               </div>
 
