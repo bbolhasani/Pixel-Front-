@@ -330,6 +330,7 @@ export default function App() {
         else if (code === 'KeyC') { engine.setTool('city'); setSnapshot(engine.getSnapshot()); }
         else if (code === 'KeyE') { engine.setTool('factory'); setSnapshot(engine.getSnapshot()); }
         else if (code === 'KeyB') { engine.setTool('barracks'); setSnapshot(engine.getSnapshot()); }
+        else if (code === 'KeyK') { engine.setTool('airport'); setSnapshot(engine.getSnapshot()); }
         else if (code === 'KeyR') { engine.setTool('defense'); setSnapshot(engine.getSnapshot()); }
         else if (code === 'KeyT') { engine.setTool('port'); setSnapshot(engine.getSnapshot()); }
         else if (code === 'KeyY') { engine.setTool('silo'); setSnapshot(engine.getSnapshot()); }

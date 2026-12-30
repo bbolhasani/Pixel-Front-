@@ -234,6 +234,29 @@ export function findBestLandLaunchTile(
 }
 
 /**
+ * Picks the nearest owned airport tile for launching aircraft (jets & helicopters).
+ * Returns null if the faction does not own an airport.
+ */
+export function findBestAirLaunchTile(
+  tiles: Tile[],
+  factionId: FactionId,
+  targetX: number,
+  targetY: number
+): Tile | null {
+  let best: Tile | null = null;
+  let bestDist = Infinity;
+  for (const t of tiles) {
+    if (t.owner !== factionId || t.terrain === 'water' || t.building !== 'airport') continue;
+    const d = Math.hypot(t.x - targetX, t.y - targetY);
+    if (d < bestDist) {
+      best = t;
+      bestDist = d;
+    }
+  }
+  return best;
+}
+
+/**
  * Finds the nearest coastal land tile near (targetX, targetY) of any owner (for amphibious ship landings
  * to both enemy/neutral islands and friendly coastal reinforcements).
  */
@@ -276,6 +299,7 @@ export function computeTileDefenseBonus(tile: Tile): number {
   else if (tile.building === 'defense') base += 1.65;
   else if (tile.building === 'barracks') base += 0.55;
   else if (tile.building === 'city') base += 0.35;
+  else if (tile.building === 'airport') base += 0.3;
   else if (tile.building === 'factory' || tile.building === 'silo' || tile.building === 'port') base += 0.25;
 
   if (tile.garrisonTroops > 0) base += 0.6;
@@ -445,6 +469,7 @@ export function recomputeFactionStats(
     f.cities = 0;
     f.factories = 0;
     f.barracks = 0;
+    f.airports = 0;
     f.defenses = 0;
     f.ports = 0;
     f.silos = 0;
@@ -457,6 +482,7 @@ export function recomputeFactionStats(
       if (tile.building === 'city') f.cities++;
       else if (tile.building === 'factory') f.factories++;
       else if (tile.building === 'barracks') f.barracks++;
+      else if (tile.building === 'airport') f.airports++;
       else if (tile.building === 'defense') f.defenses++;
       else if (tile.building === 'port') f.ports++;
       else if (tile.building === 'silo') f.silos++;
@@ -524,6 +550,7 @@ export function computeCaptureCost(
     if (tile.building === 'city') baseCost += 18;
     if (tile.building === 'factory') baseCost += 16;
     if (tile.building === 'barracks') baseCost += 18;
+    if (tile.building === 'airport') baseCost += 16;
     if (tile.building === 'port') baseCost += 14;
     if (tile.building === 'defense') baseCost += 22;
     return Math.max(3, baseCost / atkMult);

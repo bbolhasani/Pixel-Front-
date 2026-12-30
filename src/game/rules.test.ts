@@ -22,6 +22,7 @@ function makeFactions(): Record<FactionId, FactionState> {
     cities: 0,
     factories: 0,
     barracks: 0,
+    airports: 0,
     defenses: 0,
     ports: 0,
     silos: 0,
@@ -585,8 +586,13 @@ test('dispatchTroops supports air paratroopers, tank land paths, and ship coasta
       findLandPath(eng.tiles, ownTile.x, ownTile.y, t.x, t.y) === null
   );
 
-  // Air dispatch works to ANY non-water tile, even across oceans & mountains!
+  // Air dispatch MUST be rejected without an airport, then succeeds once built!
   const airTarget = remoteTile ?? eng.tiles.find((t) => t.terrain !== 'water' && t.owner === 0)!;
+  assert.equal(eng.dispatchTroops(1, airTarget.x, airTarget.y, 0.25, 'air'), false, 'Air dispatch must require an owned airport');
+  const airportSpot = eng.tiles.find((t) => t.owner === 1 && t.terrain === 'grass' && t.building === null)!;
+  assert.equal(eng.buildStructure(1, airportSpot.x, airportSpot.y, 'airport'), true, 'Must be able to build an airport');
+  assert.equal(eng.factions[1].airports, 1);
+
   const preGold = eng.factions[1].gold;
   const preTroops = eng.factions[1].troops;
   assert.equal(eng.dispatchTroops(1, airTarget.x, airTarget.y, 0.25, 'air'), true);
@@ -1047,6 +1053,12 @@ test('all four aircraft types launch, loiter, intercept bombers, strafe walls, a
   eng.startGame('river', 'normal', 'iron');
   eng.factions[1].gold = 600;
   eng.factions[1].troops = 10; // Intentionally below minTroops=16 to verify fighter & gunship bypass troops!
+
+  // Build an airport before launching aircraft
+  const airportSpot = eng.tiles.find((t) => t.owner === 1 && t.terrain === 'grass' && t.building === null)!;
+  assert.equal(eng.buildStructure(1, airportSpot.x, airportSpot.y, 'airport'), true);
+  assert.equal(eng.factions[1].airports, 1);
+  eng.factions[1].gold = 600;
 
   const enemyTile = eng.tiles.find((t) => t.owner === 2 && t.terrain === 'grass' && t.building === null)!;
 

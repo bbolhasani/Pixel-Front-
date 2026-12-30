@@ -5,7 +5,7 @@ import path from 'path';
 import {defineConfig} from 'vite';
 
 function readSpriteSheetDataUrl(): string {
-  const sheetPath = path.resolve(__dirname, 'public/assets/aistudio/image__1__4acd59be.png');
+  const sheetPath = path.resolve(__dirname, 'public/assets/aistudio/image_a6a07e34.png');
   if (!fs.existsSync(sheetPath)) return '';
   const buf = fs.readFileSync(sheetPath);
   return `data:image/png;base64,${buf.toString('base64')}`;

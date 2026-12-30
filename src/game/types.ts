@@ -147,11 +147,12 @@ export type BuildingType =
   | 'city'
   | 'factory'
   | 'barracks'
+  | 'airport'
   | 'defense'
   | 'port'
   | 'silo';
 
-export type ToolMode = 'attack' | 'deploy' | 'garrison' | 'wall' | 'city' | 'factory' | 'barracks' | 'defense' | 'port' | 'silo' | 'missile' | 'ally' | 'ping';
+export type ToolMode = 'attack' | 'deploy' | 'garrison' | 'wall' | 'city' | 'factory' | 'barracks' | 'airport' | 'defense' | 'port' | 'silo' | 'missile' | 'ally' | 'ping';
 
 export type DeployMode = 'tank' | 'ship' | 'air';
 
@@ -644,7 +645,15 @@ export const BUILDING_CONFIG: Record<BuildingType, BuildingMeta> = {
     effect: '+۱۲٪ قدرت حمله و رشد نیرو (مبدا حملات)',
     cost: 80,
     hotkey: 'B',
-    spriteCol: 12,
+    spriteCol: 10,
+  },
+  airport: {
+    type: 'airport',
+    name: 'فرودگاه',
+    effect: 'پایگاه پرواز هواپیما و بالگرد',
+    cost: 105,
+    hotkey: 'K',
+    spriteCol: 15,
   },
   defense: {
     type: 'defense',
@@ -828,6 +837,7 @@ export interface FactionState {
   cities: number;
   factories: number;
   barracks: number;
+  airports: number;
   defenses: number;
   ports: number;
   silos: number;
@@ -862,7 +872,20 @@ export interface ActiveAttack {
   tickInterval: number;
 }
 
-export type MapUnitKind = 'soldier' | 'bazooka' | 'tank' | 'artillery' | 'jet' | 'transport' | 'warship' | 'trade';
+export type MapUnitKind =
+  | 'soldier'
+  | 'bazooka'
+  | 'truck'
+  | 'cargoTruck'
+  | 'apc'
+  | 'tank'
+  | 'artillery'
+  | 'flakVehicle'
+  | 'jet'
+  | 'helicopter'
+  | 'transport'
+  | 'warship'
+  | 'trade';
 
 export interface MapUnit {
   id: number;

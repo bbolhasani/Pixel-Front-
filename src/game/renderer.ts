@@ -4,6 +4,7 @@ import {
   canBuildOnTile,
   canBuildWallOnTile,
   computeCaptureCost,
+  findBestAirLaunchTile,
   findBestLandLaunchTile,
   findLaunchCoastTile,
 } from './rules';
@@ -675,7 +676,10 @@ export class GameRenderer {
           ctx.beginPath();
           ctx.ellipse(px + ts * 0.5, py + ts * 0.86, ts * 0.44, ts * 0.16, 0, 0, Math.PI * 2);
           ctx.fill();
-          const sprite = atlas.buildings[t.owner][t.building];
+          const sprite =
+            t.building === 'defense'
+              ? atlas.defenses[t.owner][t.defenseType ?? 'flak']
+              : atlas.buildings[t.owner][t.building];
           const pad = Math.round(ts * -0.1);
           ctx.drawImage(sprite, px + pad, py + pad - Math.round(ts * 0.08), ts - pad * 2, ts - pad * 2);
 
@@ -700,6 +704,13 @@ export class GameRenderer {
             ctx.strokeStyle = `rgba(254, 174, 52, ${0.4 + p * 0.55})`;
             ctx.lineWidth = 2;
             ctx.strokeRect(px - 1, py - 1, ts + 2, ts + 2);
+          } else if (t.building === 'airport' && t.owner !== 0) {
+            // Crisp runway strobe beacons at edge of airport strip
+            const strobe = 0.45 + 0.55 * Math.sin(this.animTime * 5.2 + x + y);
+            ctx.fillStyle = `rgba(56, 189, 248, ${this.engine.weather === 'dusk' ? strobe : strobe * 0.55})`;
+            ctx.fillRect(px + Math.round(ts * 0.16), py + Math.round(ts * 0.72), 2, 2);
+            ctx.fillRect(px + Math.round(ts * 0.48), py + Math.round(ts * 0.72), 2, 2);
+            ctx.fillRect(px + Math.round(ts * 0.78), py + Math.round(ts * 0.72), 2, 2);
           } else if (t.building === 'defense' && t.owner !== 0) {
             const dt = t.defenseType ?? 'flak';
             const dDef = DEFENSES[dt];
@@ -722,23 +733,7 @@ export class GameRenderer {
               ctx.moveTo(cx, cy);
               ctx.lineTo(cx + Math.cos(ang) * ts * 2.0, cy + Math.sin(ang) * ts * 2.0);
               ctx.stroke();
-              // Green dish dot
-              ctx.fillStyle = '#63c74d';
-              ctx.fillRect(Math.round(cx - 3), Math.round(cy - ts * 0.32), 6, 4);
               ctx.restore();
-            } else if (dt === 'sam') {
-              // Cyan twin missile rack badge
-              ctx.fillStyle = '#102438';
-              ctx.fillRect(px + Math.round(ts * 0.54), py + Math.round(ts * 0.04), Math.max(6, Math.round(ts * 0.38)), Math.max(6, Math.round(ts * 0.42)));
-              ctx.fillStyle = '#38bdf8';
-              ctx.fillRect(px + Math.round(ts * 0.6), py + Math.round(ts * 0.1), 2, Math.max(4, Math.round(ts * 0.3)));
-              ctx.fillRect(px + Math.round(ts * 0.76), py + Math.round(ts * 0.1), 2, Math.max(4, Math.round(ts * 0.3)));
-            } else if (dt === 'artillery') {
-              // Orange heavy cannon barrel badge
-              ctx.fillStyle = '#26161d';
-              ctx.fillRect(px + Math.round(ts * 0.48), py + Math.round(ts * 0.16), Math.max(7, Math.round(ts * 0.54)), Math.max(4, Math.round(ts * 0.22)));
-              ctx.fillStyle = '#f97316';
-              ctx.fillRect(px + Math.round(ts * 0.52), py + Math.round(ts * 0.2), Math.max(5, Math.round(ts * 0.44)), Math.max(2, Math.round(ts * 0.14)));
             }
           } else if (this.engine.weather === 'dusk' && (t.building === 'city' || t.building === 'factory' || t.building === 'barracks')) {
             ctx.fillStyle = 'rgba(254, 224, 120, 0.75)';
@@ -854,7 +849,7 @@ export class GameRenderer {
           }
         }
 
-        // Connected 16-bit fortified border wall block!
+        // Fortified border wall block using the real sprite sheet concrete bunker & iron hedgehog!
         if (t.hasWall && t.wallHp > 0 && t.owner !== 0) {
           const sameWall = (nx: number, ny: number) =>
             inBounds(nx, ny) &&
@@ -865,53 +860,40 @@ export class GameRenderer {
           const wS = sameWall(x, y + 1);
           const wW = sameWall(x - 1, y);
           const wE = sameWall(x + 1, y);
-          const pad = wW || wE ? 0 : Math.max(1, Math.round(ts * 0.08));
+          const pad = wW || wE ? 0 : Math.max(1, Math.round(ts * 0.06));
           const left = px + (wW ? 0 : pad);
           const right = px + ts - (wE ? 0 : pad);
-          const top = py + (wN ? 0 : Math.max(1, Math.round(ts * 0.12)));
-          const bot = py + ts - (wS ? 0 : Math.max(1, Math.round(ts * 0.08)));
+          const top = py + (wN ? 0 : Math.max(1, Math.round(ts * 0.08)));
+          const bot = py + ts - (wS ? 0 : Math.max(1, Math.round(ts * 0.04)));
           const ww = Math.max(4, right - left);
           const wh = Math.max(4, bot - top);
 
           // Ground contact shadow
           ctx.fillStyle = 'rgba(15, 23, 35, 0.36)';
-          ctx.fillRect(left, bot - 1, ww, Math.max(2, Math.round(ts * 0.14)));
+          ctx.beginPath();
+          ctx.ellipse(px + ts * 0.5, py + ts * 0.88, ts * 0.45, ts * 0.14, 0, 0, Math.PI * 2);
+          ctx.fill();
 
-          // Dark pixel outer frame
-          ctx.fillStyle = '#26161d';
-          ctx.fillRect(left, top, ww, wh);
-
-          // Concrete wall core
-          const ins = ts >= 14 ? 2 : 1;
-          ctx.fillStyle = '#64748b';
-          ctx.fillRect(left + ins, top + ins, Math.max(2, ww - ins * 2), Math.max(2, wh - ins * 2));
-
-          // Sunlit stone top bevel & brick mortar
-          ctx.fillStyle = '#cbd5e1';
-          ctx.fillRect(left + ins, top + ins, Math.max(2, ww - ins * 2), Math.max(2, Math.round(wh * 0.24)));
-          ctx.fillStyle = '#475569';
-          ctx.fillRect(left + ins, bot - ins - Math.max(2, Math.round(wh * 0.2)), Math.max(2, ww - ins * 2), Math.max(2, Math.round(wh * 0.2)));
-
-          // Faction accent armor band
-          const bandH = Math.max(2, Math.round(wh * 0.18));
-          ctx.fillStyle = FACTIONS[t.owner].borderHex;
-          ctx.fillRect(left + ins, top + Math.round(wh * 0.34), Math.max(2, ww - ins * 2), bandH);
-
-          // Crisp vertical mortar + crenellation merlons on exposed top edge
-          if (ts >= 12) {
-            ctx.fillStyle = '#334155';
-            ctx.fillRect(px + Math.round(ts * 0.5), top + Math.round(wh * 0.56), 1, Math.max(2, wh - Math.round(wh * 0.56) - ins));
-            if (!wN) {
-              const mw = Math.max(2, Math.round(ts * 0.18));
-              const mh = Math.max(2, Math.round(ts * 0.16));
-              ctx.fillStyle = '#26161d';
-              ctx.fillRect(px + Math.round(ts * 0.12), top - mh + 1, mw + 1, mh + 1);
-              ctx.fillRect(px + Math.round(ts * 0.68), top - mh + 1, mw + 1, mh + 1);
-              ctx.fillStyle = '#cbd5e1';
-              ctx.fillRect(px + Math.round(ts * 0.12) + 1, top - mh + 2, Math.max(1, mw - 1), Math.max(1, mh - 1));
-              ctx.fillRect(px + Math.round(ts * 0.68) + 1, top - mh + 2, Math.max(1, mw - 1), Math.max(1, mh - 1));
-            }
+          if (atlas) {
+            // Solid concrete grate bunker pad connecting wall lines + iron X anti-tank hedgehog barrier
+            ctx.drawImage(atlas.wallBlock, left, top, ww, wh);
+            const hx = px + Math.round(ts * 0.06);
+            const hy = py + Math.round(ts * 0.04);
+            const hs = Math.max(6, Math.round(ts * 0.88));
+            ctx.drawImage(atlas.bunkerX, hx, hy, hs, hs);
+          } else {
+            ctx.fillStyle = '#26161d';
+            ctx.fillRect(left, top, ww, wh);
+            ctx.fillStyle = '#64748b';
+            ctx.fillRect(left + 1, top + 1, Math.max(2, ww - 2), Math.max(2, wh - 2));
           }
+
+          // Subtle faction ownership rim stripe along bottom edge
+          const stripeH = Math.max(2, Math.round(ts * 0.14));
+          ctx.fillStyle = '#26161d';
+          ctx.fillRect(left, bot - stripeH - 1, ww, stripeH + 1);
+          ctx.fillStyle = FACTIONS[t.owner].borderHex;
+          ctx.fillRect(left, bot - stripeH, ww, stripeH);
 
           // Visible battle cracks when damaged
           const hpRatio = t.wallHp / WALL_MAX_HP;
@@ -1051,11 +1033,14 @@ export class GameRenderer {
         const isWater = ht.terrain === 'water';
         const cost = this.engine.getDeployCost(me, mode, acType);
         const f = this.engine.factions[me];
-        const canAfford = f.gold >= cost && (!needsTroops || f.troops >= 16);
+        const missingAirport = mode === 'air' && f.airports <= 0;
+        const canAfford = f.gold >= cost && (!needsTroops || f.troops >= 16) && !missingAirport;
         const valid = (mode === 'ship' || !needsTroops ? true : !isWater) && canAfford;
         const origin =
           mode === 'ship'
             ? findLaunchCoastTile(tiles, me, x, y)
+            : mode === 'air'
+            ? findBestAirLaunchTile(tiles, me, x, y)
             : findBestLandLaunchTile(tiles, me, x, y);
 
         if (origin) {
@@ -1103,10 +1088,11 @@ export class GameRenderer {
         // Compact mode + troops + cost label above target tile
         const send = Math.max(12, Math.floor(f.troops * this.engine.attackRatio));
         const unitLabel = mode === 'air' ? acDef.name : dDef.name;
-        const label =
-          isWater && mode !== 'ship' && needsTroops
-            ? 'روی خشکی کلیک کنید'
-            : `${unitLabel} · ${needsTroops ? `${send} نیرو` : 'بدون نیرو'}${cost > 0 ? ` · ${cost} طلا` : ' · رایگان'}`;
+        const label = missingAirport
+          ? 'ابتدا فرودگاه بسازید!'
+          : isWater && mode !== 'ship' && needsTroops
+          ? 'روی خشکی کلیک کنید'
+          : `${unitLabel} · ${needsTroops ? `${send} نیرو` : 'بدون نیرو'}${cost > 0 ? ` · ${cost} طلا` : ' · رایگان'}`;
         ctx.save();
         ctx.font = 'bold 11px "Vazirmatn", sans-serif';
         const tw = ctx.measureText(label).width;
@@ -1219,8 +1205,12 @@ export class GameRenderer {
           ctx.restore();
         }
         if (atlas && check.ok) {
-          ctx.globalAlpha = 0.82;
-          ctx.drawImage(atlas.buildings[me][tool as BuildingType], px, py, ts, ts);
+          ctx.globalAlpha = 0.85;
+          const ghost =
+            tool === 'defense'
+              ? atlas.defenses[me][this.engine.selectedDefenseType]
+              : atlas.buildings[me][tool as BuildingType];
+          ctx.drawImage(ghost, px, py, ts, ts);
           ctx.globalAlpha = 1;
         }
       }
@@ -1361,11 +1351,16 @@ export class GameRenderer {
       ctx.restore();
     }
 
-    // Pass 5: Living Units (tanks, soldiers, ships, jets) with foam wakes!
+    // Pass 5: Living Units (tanks, soldiers, ships, jets, helicopters) with foam wakes!
     for (const u of this.engine.units) {
       if (!atlas) break;
       const sprite = atlas.units[u.owner][u.kind];
-      const size = u.kind === 'jet' ? ts * 1.4 : u.kind === 'warship' || u.kind === 'transport' ? ts * 1.25 : ts * 1.04;
+      const size =
+        u.kind === 'jet' || u.kind === 'helicopter'
+          ? ts * 1.48
+          : u.kind === 'warship' || u.kind === 'transport' || u.kind === 'trade'
+          ? ts * 1.28
+          : ts * 1.06;
       const ux = u.x * ts;
       const uy = u.y * ts + (u.kind === 'soldier' || u.kind === 'bazooka' ? Math.sin(this.animTime * 16 + u.id) * 2 : 0);
 
@@ -1429,81 +1424,58 @@ export class GameRenderer {
         ctx.restore();
       }
 
+      if (u.kind === 'helicopter') {
+        ctx.fillStyle = 'rgba(0,0,0,0.28)';
+        ctx.beginPath();
+        ctx.ellipse(ux, uy + ts * 0.72, size * 0.34, size * 0.15, 0, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.save();
+        ctx.translate(Math.round(ux), Math.round(uy));
+        if (u.facingLeft) ctx.scale(-1, 1);
+        ctx.drawImage(atlas.units[u.owner].helicopter, -size / 2, -size / 2, size, size);
+        // Subtle animated rotor shimmer over the real sheet helicopter sprite
+        const rot = this.animTime * 28 + u.id;
+        ctx.strokeStyle = 'rgba(241, 245, 249, 0.75)';
+        ctx.lineWidth = 1.6;
+        ctx.beginPath();
+        ctx.moveTo(Math.cos(rot) * size * 0.44, Math.sin(rot) * size * 0.12 - size * 0.16);
+        ctx.lineTo(-Math.cos(rot) * size * 0.44, -Math.sin(rot) * size * 0.12 - size * 0.16);
+        ctx.stroke();
+        ctx.restore();
+        continue;
+      }
+
       if (u.kind === 'jet') {
         ctx.fillStyle = 'rgba(0,0,0,0.28)';
         ctx.beginPath();
         ctx.ellipse(ux, uy + ts * 0.85, size * 0.35, size * 0.16, 0, 0, Math.PI * 2);
         ctx.fill();
 
-        // Distinct crisp silhouette for Gunship (spinning rotor), Stealth (flying wing), Fighter (delta), Transport (jet sprite)
-        if (u.aircraftType === 'gunship') {
-          ctx.save();
-          ctx.translate(Math.round(ux), Math.round(uy));
-          if (u.facingLeft) ctx.scale(-1, 1);
-          // Fuselage
-          ctx.fillStyle = '#26161d';
-          ctx.fillRect(-size * 0.38, -size * 0.16, size * 0.72, size * 0.32);
-          ctx.fillStyle = '#f97316';
-          ctx.fillRect(-size * 0.32, -size * 0.1, size * 0.58, size * 0.2);
-          ctx.fillStyle = '#38bdf8';
-          ctx.fillRect(size * 0.08, -size * 0.08, size * 0.16, size * 0.1);
-          // Spinning overhead rotor blade
-          const rot = this.animTime * 24 + u.id;
-          ctx.strokeStyle = '#e2e8f0';
-          ctx.lineWidth = 2;
-          ctx.beginPath();
-          ctx.moveTo(Math.cos(rot) * size * 0.5, Math.sin(rot) * size * 0.14 - size * 0.2);
-          ctx.lineTo(-Math.cos(rot) * size * 0.5, -Math.sin(rot) * size * 0.14 - size * 0.2);
-          ctx.stroke();
-          ctx.restore();
-          continue;
-        }
+        const heading =
+          u.loiterTimer !== undefined && u.progress >= 1
+            ? (u.orbitAngle ?? 0) + Math.PI / 2
+            : Math.atan2(u.targetY - u.startY, u.targetX - u.startX);
+
+        ctx.save();
+        ctx.translate(Math.round(ux), Math.round(uy));
+        ctx.rotate(heading);
         if (u.aircraftType === 'stealth') {
-          ctx.save();
-          ctx.translate(Math.round(ux), Math.round(uy));
-          const heading = Math.atan2(u.targetY - u.startY, u.targetX - u.startX);
-          ctx.rotate(heading);
-          ctx.globalAlpha = 0.88;
-          ctx.fillStyle = '#1e1b4b';
-          ctx.strokeStyle = '#a78bfa';
-          ctx.lineWidth = 1.6;
-          ctx.beginPath();
-          ctx.moveTo(size * 0.48, 0);
-          ctx.lineTo(-size * 0.36, -size * 0.52);
-          ctx.lineTo(-size * 0.18, 0);
-          ctx.lineTo(-size * 0.36, size * 0.52);
-          ctx.closePath();
-          ctx.fill();
-          ctx.stroke();
-          ctx.fillStyle = '#ddd6fe';
-          ctx.fillRect(size * 0.05, -2, 5, 4);
-          ctx.restore();
-          continue;
+          ctx.globalAlpha = 0.78;
+          ctx.filter = 'brightness(0.75) saturate(1.15)';
         }
-        if (u.aircraftType === 'fighter') {
-          ctx.save();
-          ctx.translate(Math.round(ux), Math.round(uy));
-          const ang =
-            u.loiterTimer !== undefined && u.progress >= 1
-              ? (u.orbitAngle ?? 0) + Math.PI / 2
-              : Math.atan2(u.targetY - u.startY, u.targetX - u.startX);
-          ctx.rotate(ang);
-          ctx.fillStyle = '#0f172a';
-          ctx.strokeStyle = '#38bdf8';
-          ctx.lineWidth = 1.5;
+        const jSize = u.aircraftType === 'fighter' ? size * 1.08 : u.aircraftType === 'stealth' ? size * 1.12 : size;
+        ctx.drawImage(atlas.units[u.owner].jet, -jSize / 2, -jSize / 2, jSize, jSize);
+        ctx.filter = 'none';
+        if (u.aircraftType === 'fighter' || u.aircraftType === 'stealth') {
+          // Crisp tiny afterburner glow at jet exhaust
+          ctx.fillStyle = u.aircraftType === 'stealth' ? '#a78bfa' : '#38bdf8';
           ctx.beginPath();
-          ctx.moveTo(size * 0.5, 0);
-          ctx.lineTo(-size * 0.34, -size * 0.38);
-          ctx.lineTo(-size * 0.18, 0);
-          ctx.lineTo(-size * 0.34, size * 0.38);
-          ctx.closePath();
+          ctx.arc(-jSize * 0.44, 0, Math.max(2, ts * 0.14), 0, Math.PI * 2);
           ctx.fill();
-          ctx.stroke();
-          ctx.fillStyle = '#7dd3fc';
-          ctx.fillRect(0, -1.5, size * 0.25, 3);
-          ctx.restore();
-          continue;
         }
+        ctx.restore();
+        continue;
       }
 
       ctx.save();

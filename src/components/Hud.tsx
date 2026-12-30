@@ -58,16 +58,27 @@ export interface HudIconUrls {
   city: string;
   factory: string;
   barracks: string;
+  airport: string;
   defense: string;
+  flak: string;
+  sam: string;
+  artilleryDef: string;
+  radar: string;
   port: string;
   silo: string;
+  wall: string;
   flag: string;
   heart: string;
   fuel: string;
   ammo: string;
+  lock: string;
+  cursor: string;
   sword: string;
   jet: string;
+  helicopter: string;
   warship: string;
+  trade: string;
+  transport: string;
 }
 
 interface HudProps {
@@ -260,6 +271,7 @@ export const Hud: React.FC<HudProps> = ({
       cost: 0,
       hotkey: 'U',
       desc: 'اعزام نیرو با تانک، کشتی یا هواپیما به هر نقطه نقشه',
+      img: icons?.jet,
       icon: <PxPlane className="w-5 h-5" color="#feae34" />,
       group: 'action',
     },
@@ -281,6 +293,7 @@ export const Hud: React.FC<HudProps> = ({
       cost: WALL_COST,
       hotkey: 'L',
       desc: 'بلوک مرزی مقاوم (بکشید تا دیوار بسازید · کلیک راست: حذف)',
+      img: icons?.wall,
       icon: <PxWall className="w-5 h-5" color="#94a3b8" />,
       group: 'action',
     },
@@ -312,12 +325,28 @@ export const Hud: React.FC<HudProps> = ({
       group: 'build',
     },
     {
+      id: 'airport',
+      label: 'فرودگاه',
+      cost: BUILDING_CONFIG.airport.cost,
+      hotkey: BUILDING_CONFIG.airport.hotkey,
+      desc: BUILDING_CONFIG.airport.effect,
+      img: icons?.airport,
+      group: 'build',
+    },
+    {
       id: 'defense',
       label: 'دفاعی',
       cost: BUILDING_CONFIG.defense.cost,
       hotkey: 'R',
       desc: BUILDING_CONFIG.defense.effect,
-      img: icons?.defense,
+      img:
+        selectedDefenseType === 'radar'
+          ? icons?.radar
+          : selectedDefenseType === 'artillery'
+          ? icons?.artilleryDef
+          : selectedDefenseType === 'flak'
+          ? icons?.flak
+          : icons?.sam ?? icons?.defense,
       group: 'build',
     },
     {
@@ -1545,7 +1574,21 @@ export const Hud: React.FC<HudProps> = ({
                   }`}
                   style={{ borderColor: selected ? df.accentHex : '#1a1116' }}
                 >
-                  <PxDefenseIcon className="w-4 h-4 shrink-0" type={df.id} />
+                  {(() => {
+                    const defImg =
+                      df.id === 'radar'
+                        ? icons?.radar
+                        : df.id === 'sam'
+                        ? icons?.sam
+                        : df.id === 'artillery'
+                        ? icons?.artilleryDef
+                        : icons?.flak;
+                    return defImg ? (
+                      <img src={defImg} alt="" className="w-5 h-5 pixel-canvas object-contain shrink-0" />
+                    ) : (
+                      <PxDefenseIcon className="w-4 h-4 shrink-0" type={df.id} />
+                    );
+                  })()}
                   <div className="flex flex-col items-start min-w-0">
                     <span
                       className="text-[9px] sm:text-[11px] font-bold truncate max-w-full"
@@ -1599,7 +1642,13 @@ export const Hud: React.FC<HudProps> = ({
                     style={{ borderColor: selected ? d.accentHex : '#1a1116' }}
                   >
                     {d.id === 'ship' ? (
-                      <PxAnchor className="w-4 h-4 shrink-0" color={d.accentHex} />
+                      icons?.transport ? (
+                        <img src={icons.transport} alt="" className="w-5 h-5 pixel-canvas object-contain shrink-0" />
+                      ) : (
+                        <PxAnchor className="w-4 h-4 shrink-0" color={d.accentHex} />
+                      )
+                    ) : icons?.sword ? (
+                      <img src={icons.sword} alt="" className="w-5 h-5 pixel-canvas object-contain shrink-0" />
                     ) : (
                       <PxTank className="w-4 h-4 shrink-0" color={d.accentHex} />
                     )}
@@ -1615,7 +1664,9 @@ export const Hud: React.FC<HudProps> = ({
               <div className="w-0.5 h-7 bg-[#3f2631] shrink-0" />
               {AIRCRAFT_LIST.map((ac) => {
                 const selected = selectedDeployMode === 'air' && selectedAircraftType === ac.id;
-                const affordable = player.gold >= ac.cost && (!ac.usesTroops || player.troops >= 16);
+                const noAirport = player.airports <= 0;
+                const affordable = !noAirport && player.gold >= ac.cost && (!ac.usesTroops || player.troops >= 16);
+                const acImg = ac.id === 'gunship' ? icons?.helicopter : icons?.jet;
                 return (
                   <button
                     key={ac.id}
@@ -1636,13 +1687,17 @@ export const Hud: React.FC<HudProps> = ({
                     }`}
                     style={{ borderColor: selected ? ac.accentHex : '#1a1116' }}
                   >
-                    <PxAircraftIcon className="w-4 h-4 shrink-0" type={ac.id} />
+                    {acImg ? (
+                      <img src={acImg} alt="" className="w-5 h-5 pixel-canvas object-contain shrink-0" />
+                    ) : (
+                      <PxAircraftIcon className="w-4 h-4 shrink-0" type={ac.id} />
+                    )}
                     <div className="flex flex-col items-start">
                       <span className="text-[10px] font-bold whitespace-nowrap" style={{ color: selected ? ac.accentHex : undefined }}>
                         {ac.name}
                       </span>
                       <span className={`font-num text-[9px] font-bold ${affordable ? 'text-[#feae34]' : 'text-rose-300'}`}>
-                        {ac.cost}{!ac.usesTroops ? ' · آزاد' : ''}
+                        {noAirport ? 'نیاز به فرودگاه' : `${ac.cost}${!ac.usesTroops ? ' · آزاد' : ''}`}
                       </span>
                     </div>
                   </button>
@@ -1658,7 +1713,9 @@ export const Hud: React.FC<HudProps> = ({
                 >
                   {AIRCRAFT_LIST.map((ac) => {
                     const selected = selectedAircraftType === ac.id;
-                    const affordable = player.gold >= ac.cost && (!ac.usesTroops || player.troops >= 16);
+                    const noAirport = player.airports <= 0;
+                    const affordable = !noAirport && player.gold >= ac.cost && (!ac.usesTroops || player.troops >= 16);
+                    const acImg = ac.id === 'gunship' ? icons?.helicopter : icons?.jet;
                     return (
                       <button
                         key={ac.id}
@@ -1669,7 +1726,7 @@ export const Hud: React.FC<HudProps> = ({
                           e.currentTarget.blur();
                           onSetAircraftType(ac.id);
                         }}
-                        title={`${ac.name} — ${ac.shortDesc}`}
+                        title={noAirport ? 'ابتدا فرودگاه بسازید' : `${ac.name} — ${ac.shortDesc}`}
                         className={`tactical-btn px-2 py-1 flex items-center gap-1.5 leading-tight cursor-pointer ${
                           selected
                             ? 'bg-[#214566] text-white px-active-ring'
@@ -1679,7 +1736,11 @@ export const Hud: React.FC<HudProps> = ({
                         }`}
                         style={{ borderColor: selected ? ac.accentHex : '#1a1116' }}
                       >
-                        <PxAircraftIcon className="w-4 h-4" type={ac.id} />
+                        {acImg ? (
+                          <img src={acImg} alt="" className="w-5 h-5 pixel-canvas object-contain shrink-0" />
+                        ) : (
+                          <PxAircraftIcon className="w-4 h-4" type={ac.id} />
+                        )}
                         <div className="flex flex-col items-start">
                           <span
                             className="text-[10px] font-bold whitespace-nowrap"
@@ -1698,6 +1759,12 @@ export const Hud: React.FC<HudProps> = ({
                       </button>
                     );
                   })}
+                  {player.airports <= 0 && (
+                    <span className="flex items-center gap-1 px-2 text-[10px] font-bold text-amber-300">
+                      {icons?.lock && <img src={icons.lock} alt="" className="w-3.5 h-3.5 pixel-canvas" />}
+                      نیاز به ساخت فرودگاه
+                    </span>
+                  )}
                 </div>
               )}
               <div className="tactical-panel pointer-events-auto px-2.5 py-1.5 flex flex-wrap items-center justify-center gap-2 text-xs">
@@ -1709,8 +1776,9 @@ export const Hud: React.FC<HudProps> = ({
                       ? AIRCRAFT_TYPES[selectedAircraftType].cost
                       : d.cost;
                   const needsTroops = d.id !== 'air' || AIRCRAFT_TYPES[selectedAircraftType].usesTroops;
+                  const noAirport = d.id === 'air' && player.airports <= 0;
                   const selected = selectedDeployMode === d.id;
-                  const affordable = player.gold >= cost && (!needsTroops || player.troops >= 16);
+                  const affordable = !noAirport && player.gold >= cost && (!needsTroops || player.troops >= 16);
                   return (
                     <button
                       key={d.id}
@@ -1721,7 +1789,7 @@ export const Hud: React.FC<HudProps> = ({
                         e.currentTarget.blur();
                         onSetDeployMode(d.id);
                       }}
-                      title={`${d.name} — ${d.shortDesc}`}
+                      title={noAirport ? 'ابتدا فرودگاه بسازید' : `${d.name} — ${d.shortDesc}`}
                       className={`tactical-btn px-2.5 py-1 flex items-center gap-2 leading-tight cursor-pointer ${
                         selected
                           ? 'bg-[#214566] text-white px-active-ring'
@@ -1732,9 +1800,19 @@ export const Hud: React.FC<HudProps> = ({
                       style={{ borderColor: selected ? d.accentHex : '#1a1116' }}
                     >
                       {d.id === 'air' ? (
-                        <PxPlane className="w-4 h-4" color={d.accentHex} />
+                        icons?.jet ? (
+                          <img src={icons.jet} alt="" className="w-5 h-5 pixel-canvas object-contain shrink-0" />
+                        ) : (
+                          <PxPlane className="w-4 h-4" color={d.accentHex} />
+                        )
                       ) : d.id === 'ship' ? (
-                        <PxAnchor className="w-4 h-4" color={d.accentHex} />
+                        icons?.transport ? (
+                          <img src={icons.transport} alt="" className="w-5 h-5 pixel-canvas object-contain shrink-0" />
+                        ) : (
+                          <PxAnchor className="w-4 h-4" color={d.accentHex} />
+                        )
+                      ) : icons?.sword ? (
+                        <img src={icons.sword} alt="" className="w-5 h-5 pixel-canvas object-contain shrink-0" />
                       ) : (
                         <PxTank className="w-4 h-4" color={d.accentHex} />
                       )}
@@ -1750,7 +1828,7 @@ export const Hud: React.FC<HudProps> = ({
                             affordable ? 'text-[#feae34]' : 'text-rose-300'
                           }`}
                         >
-                          {cost === 0 ? 'رایگان' : `${cost}`}
+                          {noAirport ? 'نیاز به فرودگاه' : cost === 0 ? 'رایگان' : `${cost}`}
                         </span>
                       </div>
                     </button>
@@ -1758,7 +1836,9 @@ export const Hud: React.FC<HudProps> = ({
                 })}
                 <span className="text-[10px] text-slate-200 hidden md:inline mr-1">
                   {selectedDeployMode === 'air'
-                    ? AIRCRAFT_TYPES[selectedAircraftType].shortDesc
+                    ? player.airports <= 0
+                      ? 'برای بلند کردن هواپیما ابتدا یک فرودگاه [K] بسازید'
+                      : AIRCRAFT_TYPES[selectedAircraftType].shortDesc
                     : DEPLOY_MODES[selectedDeployMode].shortDesc}
                 </span>
               </div>
@@ -1928,7 +2008,7 @@ export const Hud: React.FC<HudProps> = ({
                 {mobileCombatTools.map((t) => renderToolBtn(t, true))}
               </div>
             ) : mobileTab === 'build' ? (
-              <div className="grid grid-cols-6 gap-1">
+              <div className="grid grid-cols-4 gap-1">
                 {buildTools.map((t) => renderToolBtn(t, true))}
               </div>
             ) : (

@@ -1,37 +1,42 @@
-import { BuildingType, FactionId, FACTIONS, MapUnitKind } from './types';
+import { BuildingType, DefenseType, FactionId, FACTIONS, MapUnitKind } from './types';
 
 declare const __SPRITE_SHEET_DATA_URL__: string | undefined;
 
 export const SPRITE_SHEET_URL =
   typeof __SPRITE_SHEET_DATA_URL__ !== 'undefined' && __SPRITE_SHEET_DATA_URL__
     ? __SPRITE_SHEET_DATA_URL__
-    : '/assets/aistudio/image__1__4acd59be.png';
+    : '/assets/aistudio/image_a6a07e34.png';
 
-// Exact measured row bounds from the 772x475 sprite sheet
-const ROW_YS = [2, 44, 86, 128, 171, 213, 255, 297, 340, 382];
-const ROW_HS = [41, 41, 41, 42, 41, 41, 41, 42, 41, 41];
+// Exact verified row bounds from the 765x467 sprite sheet (18 cols x 10 main rows)
+const ROW_YS = [0, 42, 85, 127, 170, 212, 254, 297, 339, 382];
+const ROW_HS = [42, 43, 42, 43, 42, 42, 43, 42, 43, 42];
 
 // Unit column mapping inside rows 5..9
 const UNIT_COL: Record<MapUnitKind, number> = {
-  transport: 13,
-  warship: 14,
-  trade: 13,
+  truck: 5,
+  cargoTruck: 6,
+  apc: 7,
   tank: 8,
   artillery: 9,
   jet: 10,
+  helicopter: 11,
+  flakVehicle: 12,
+  transport: 13,
+  warship: 14,
+  trade: 15,
   soldier: 16,
   bazooka: 17,
 };
 
-// Building column mapping inside rows 0..4
-const BUILDING_COL: Record<BuildingType, number> = {
+// Building column mapping inside rows 0..4 (port is composited from sheet dock/crane/boat assets)
+const BUILDING_COL: Partial<Record<BuildingType, number>> = {
   city: 8,
   hq: 9,
+  barracks: 10,
   factory: 11,
-  barracks: 12,
   defense: 13,
   silo: 14,
-  port: 15,
+  airport: 15,
 };
 
 export interface SpriteAtlas {
@@ -52,34 +57,49 @@ export interface SpriteAtlas {
   roadCross: HTMLCanvasElement;
   bridgeV: HTMLCanvasElement;
   mountain: HTMLCanvasElement;
+  jeep: HTMLCanvasElement;
+  cranePipe: HTMLCanvasElement;
   tree1: HTMLCanvasElement;
   tree2: HTMLCanvasElement;
   bunkerX: HTMLCanvasElement;
+  wallBlock: HTMLCanvasElement;
   bracket: HTMLCanvasElement;
   hazard: HTMLCanvasElement;
   buildings: Record<FactionId, Record<BuildingType, HTMLCanvasElement>>;
+  defenses: Record<FactionId, Record<DefenseType, HTMLCanvasElement>>;
   flags: Record<FactionId, [HTMLCanvasElement, HTMLCanvasElement]>;
   units: Record<FactionId, Record<MapUnitKind, HTMLCanvasElement>>;
   iconDataUrls: {
     city: string;
     factory: string;
     barracks: string;
+    airport: string;
     defense: string;
+    flak: string;
+    sam: string;
+    artilleryDef: string;
+    radar: string;
     port: string;
     silo: string;
+    wall: string;
     flag: string;
     heart: string;
     fuel: string;
     ammo: string;
+    lock: string;
+    cursor: string;
     sword: string;
     jet: string;
+    helicopter: string;
     warship: string;
+    trade: string;
+    transport: string;
   };
 }
 
 function getColBounds(col: number): { sx: number; sw: number } {
-  const x0 = Math.round(2.5 + col * 42.5);
-  const x1 = Math.round(2.5 + (col + 1) * 42.5);
+  const x0 = Math.max(0, Math.round(-3.5 + col * 42.5));
+  const x1 = Math.min(765, Math.round(-3.5 + (col + 1) * 42.5));
   return { sx: x0, sw: x1 - x0 };
 }
 
@@ -104,10 +124,11 @@ function cropOpaqueTile(
 }
 
 /**
- * Checks whether an RGB pixel matches the sprite sheet's chroma background (#3399da)
- * or grid separator line (#2774a6) or slight bilinear fringe between them.
+ * Checks whether an RGB pixel matches the sprite sheet's chroma background (#3399da),
+ * grid separator line (#2774a6), or slight bilinear fringe between them.
  */
-function isSheetBackdrop(r: number, g: number, b: number): boolean {
+function isSheetBackdrop(r: number, g: number, b: number, a = 255): boolean {
+  if (a < 20) return true;
   // Exact dark outline (#3f2631) ALWAYS stops flood fill
   if (r < 85 && g < 65 && b < 85) return false;
   // Pure backdrop #3399da (51,153,218)
@@ -118,7 +139,7 @@ function isSheetBackdrop(r: number, g: number, b: number): boolean {
   if (Math.abs(r - 39) <= 22 && Math.abs(g - 116) <= 22 && Math.abs(b - 166) <= 22) {
     return true;
   }
-  // Soft cyan/blue blend along sheet seams (never hits interior navy/blue faction fill which has lower R and brighter pure blue)
+  // Soft cyan/blue blend along sheet seams (never hits interior navy/blue faction fill)
   if (r >= 26 && r <= 96 && g >= 95 && g <= 182 && b >= 145 && b <= 238 && b - r >= 65) {
     return true;
   }
@@ -160,7 +181,7 @@ function cropKeyedSprite(
     const idx = y * cw + x;
     if (visited[idx]) return;
     const p = idx * 4;
-    if (isSheetBackdrop(data[p], data[p + 1], data[p + 2])) {
+    if (isSheetBackdrop(data[p], data[p + 1], data[p + 2], data[p + 3])) {
       visited[idx] = 1;
       queue[tail++] = idx;
     }
@@ -190,7 +211,7 @@ function cropKeyedSprite(
   return canvas;
 }
 
-function cropBottomIcon(img: HTMLImageElement, x0: number, x1: number, y0 = 432, y1 = 469): HTMLCanvasElement {
+function cropBottomIcon(img: HTMLImageElement, x0: number, x1: number, y0 = 430, y1 = 466): HTMLCanvasElement {
   const cw = x1 - x0;
   const ch = y1 - y0;
   const canvas = document.createElement('canvas');
@@ -211,7 +232,7 @@ function cropBottomIcon(img: HTMLImageElement, x0: number, x1: number, y0 = 432,
     const idx = y * cw + x;
     if (visited[idx]) return;
     const p = idx * 4;
-    if (isSheetBackdrop(data[p], data[p + 1], data[p + 2])) {
+    if (isSheetBackdrop(data[p], data[p + 1], data[p + 2], data[p + 3])) {
       visited[idx] = 1;
       queue[tail++] = idx;
     }
@@ -238,6 +259,247 @@ function cropBottomIcon(img: HTMLImageElement, x0: number, x1: number, y0 = 432,
   return canvas;
 }
 
+function getFactionPalette(fid: FactionId) {
+  if (fid === 1) return { main: '#009adc', light: '#5fd4ff', dark: '#0b5d93' };
+  if (fid === 2) return { main: '#63c74d', light: '#a7f382', dark: '#2e7d32' };
+  if (fid === 3) return { main: '#e43b44', light: '#ff8a80', dark: '#8f242c' };
+  if (fid === 4) return { main: '#f77622', light: '#feae34', dark: '#a64514' };
+  return { main: '#8b9bb4', light: '#c0cbdc', dark: '#5a6988' };
+}
+
+/**
+ * Composites a crisp, palette-matched seaport/harbor dock sprite from the sprite sheet's
+ * own water tile, industrial mooring crane (col 7, row 0), and moored boat (col 13),
+ * outlined in #3f2631 so it looks 100% native alongside the buildings.
+ */
+function createPortSprite(
+  fid: FactionId,
+  waterTile: HTMLCanvasElement,
+  craneSprite: HTMLCanvasElement,
+  boatSprite: HTMLCanvasElement
+): HTMLCanvasElement {
+  const c = document.createElement('canvas');
+  c.width = 40;
+  c.height = 40;
+  const g = c.getContext('2d')!;
+  g.imageSmoothingEnabled = false;
+  const ol = '#3f2631';
+  const pal = getFactionPalette(fid);
+
+  // Lower harbor water basin from the actual sprite sheet water tile
+  g.fillStyle = ol;
+  g.fillRect(1, 18, 38, 20);
+  g.drawImage(waterTile, 0, 0, waterTile.width, waterTile.height, 2, 19, 36, 18);
+
+  // Subtle harbor foam lines near pier edge
+  g.fillStyle = '#d6f4ff';
+  g.fillRect(16, 20, 14, 2);
+  g.fillRect(3, 30, 10, 1);
+
+  // Concrete quay / pier wall foundation
+  g.fillStyle = ol;
+  g.fillRect(1, 11, 19, 24);
+  g.fillRect(1, 11, 36, 10);
+  g.fillStyle = '#8b9bb4';
+  g.fillRect(2, 12, 34, 7);
+  g.fillStyle = '#c0cbdc';
+  g.fillRect(2, 12, 34, 2);
+  // Vertical wooden/stone pier deck side
+  g.fillStyle = '#5a6988';
+  g.fillRect(2, 19, 17, 14);
+  g.fillStyle = '#8b9bb4';
+  g.fillRect(2, 19, 17, 2);
+  // Bollards along quay edge
+  g.fillStyle = ol;
+  g.fillRect(21, 10, 3, 4);
+  g.fillRect(29, 10, 3, 4);
+  g.fillStyle = '#feae34';
+  g.fillRect(22, 11, 1, 2);
+  g.fillRect(30, 11, 1, 2);
+
+  // Wooden pier finger extending right to berth the boat
+  g.fillStyle = ol;
+  g.fillRect(17, 22, 16, 5);
+  g.fillStyle = '#a06a42';
+  g.fillRect(18, 23, 14, 3);
+  g.fillStyle = '#c88d5c';
+  g.fillRect(19, 23, 3, 2);
+  g.fillRect(24, 23, 3, 2);
+  g.fillRect(29, 23, 2, 2);
+
+  // Faction-colored harbor warehouse/office on left quay
+  g.fillStyle = ol;
+  g.fillRect(3, 3, 16, 14);
+  g.fillStyle = pal.main;
+  g.fillRect(4, 4, 14, 12);
+  g.fillStyle = pal.light;
+  g.fillRect(4, 4, 14, 3);
+  g.fillStyle = pal.dark;
+  g.fillRect(4, 13, 14, 3);
+  // Warehouse cargo door & tiny lit window
+  g.fillStyle = ol;
+  g.fillRect(6, 9, 6, 7);
+  g.fillStyle = '#262b44';
+  g.fillRect(7, 10, 4, 6);
+  g.fillStyle = '#75e3ff';
+  g.fillRect(13, 8, 3, 3);
+  // Small orange shipping container stacked by quay
+  g.fillStyle = ol;
+  g.fillRect(4, 21, 11, 7);
+  g.fillStyle = fid === 4 ? '#38bdf8' : '#feae34';
+  g.fillRect(5, 22, 9, 5);
+  g.fillStyle = '#ffffff';
+  g.fillRect(5, 22, 9, 1);
+
+  // Sheet industrial crane/pipe asset mounted on the pier!
+  g.drawImage(craneSprite, 17, 0, 17, 17);
+
+  // Moored faction boat extracted directly from the sprite sheet!
+  g.drawImage(boatSprite, 16, 19, 23, 20);
+
+  return c;
+}
+
+/**
+ * Mounts a ground defense vehicle sprite onto a crisp #3f2631-outlined concrete bunker pad
+ * so flak and artillery defenses match the building visual footprint on the map.
+ */
+function createDefensePadSprite(
+  fid: FactionId,
+  vehicleSprite: HTMLCanvasElement,
+  accentHex: string
+): HTMLCanvasElement {
+  const c = document.createElement('canvas');
+  c.width = 40;
+  c.height = 40;
+  const g = c.getContext('2d')!;
+  g.imageSmoothingEnabled = false;
+  const ol = '#3f2631';
+  const pal = getFactionPalette(fid);
+
+  // Octagonal concrete fortification base
+  g.fillStyle = ol;
+  g.fillRect(5, 21, 30, 16);
+  g.fillRect(3, 23, 34, 12);
+  g.fillStyle = '#5a6988';
+  g.fillRect(6, 22, 28, 13);
+  g.fillStyle = '#8b9bb4';
+  g.fillRect(6, 22, 28, 4);
+  g.fillStyle = pal.main;
+  g.fillRect(6, 32, 28, 2);
+
+  // Corner warning studs
+  g.fillStyle = accentHex;
+  g.fillRect(7, 23, 3, 2);
+  g.fillRect(30, 23, 3, 2);
+
+  // Real vehicle/gun sprite from the sheet perched on top
+  g.drawImage(vehicleSprite, 4, 2, 32, 32);
+  return c;
+}
+
+/**
+ * Builds a crisp #3f2631-outlined twin-missile SAM battery on the same concrete pad
+ * so SAM is unmistakably a missile launcher while flak uses the sheet's twin-barrel AA turret (col 13).
+ */
+function createSamLauncherSprite(fid: FactionId): HTMLCanvasElement {
+  const c = document.createElement('canvas');
+  c.width = 40;
+  c.height = 40;
+  const g = c.getContext('2d')!;
+  g.imageSmoothingEnabled = false;
+  const ol = '#3f2631';
+  const pal = getFactionPalette(fid);
+
+  // Octagonal concrete fortification base
+  g.fillStyle = ol;
+  g.fillRect(5, 23, 30, 14);
+  g.fillRect(3, 25, 34, 10);
+  g.fillStyle = '#5a6988';
+  g.fillRect(6, 24, 28, 11);
+  g.fillStyle = '#8b9bb4';
+  g.fillRect(6, 24, 28, 3);
+  g.fillStyle = pal.main;
+  g.fillRect(6, 32, 28, 2);
+  // Corner cyan warning studs
+  g.fillStyle = '#38bdf8';
+  g.fillRect(7, 25, 3, 2);
+  g.fillRect(30, 25, 3, 2);
+
+  // Rotating turret pedestal & steel support strut
+  g.fillStyle = ol;
+  g.fillRect(11, 17, 16, 10);
+  g.fillStyle = pal.dark;
+  g.fillRect(12, 22, 14, 4);
+  g.fillStyle = pal.main;
+  g.fillRect(12, 18, 14, 4);
+  g.fillStyle = pal.light;
+  g.fillRect(13, 18, 10, 2);
+  // Steel cradle arm
+  g.fillStyle = ol;
+  g.fillRect(15, 13, 6, 6);
+  g.fillStyle = '#8b9bb4';
+  g.fillRect(16, 14, 4, 4);
+
+  // Helper to draw a stepped pixel-crisp angled missile pointing up-right
+  const drawMissile = (bx: number, by: number) => {
+    const steps = 11;
+    // Outline pass
+    g.fillStyle = ol;
+    for (let i = 0; i <= steps; i++) {
+      const mx = bx + i;
+      const my = by - i;
+      g.fillRect(mx - 1, my - 2, 5, 5);
+    }
+    // Exhaust fin base
+    g.fillStyle = '#475569';
+    g.fillRect(bx, by - 1, 3, 3);
+    // White/slate body
+    for (let i = 1; i <= steps - 2; i++) {
+      const mx = bx + i;
+      const my = by - i;
+      g.fillStyle = '#e2e8f0';
+      g.fillRect(mx, my - 1, 3, 2);
+      g.fillStyle = '#94a3b8';
+      g.fillRect(mx, my + 1, 3, 1);
+    }
+    // Faction stripe band
+    g.fillStyle = pal.main;
+    g.fillRect(bx + 4, by - 5, 3, 3);
+    // Bright cyan warhead tip
+    g.fillStyle = '#0ea5e9';
+    g.fillRect(bx + steps - 2, by - (steps - 2) - 1, 3, 3);
+    g.fillStyle = '#7dd3fc';
+    g.fillRect(bx + steps - 1, by - (steps - 2) - 1, 2, 2);
+    g.fillStyle = '#e0f2fe';
+    g.fillRect(bx + steps, by - (steps - 2) - 1, 1, 1);
+  };
+
+  // Twin angled SAM missiles (rear higher, front lower)
+  drawMissile(13, 15);
+  drawMissile(19, 19);
+
+  return c;
+}
+
+/**
+ * Cleanly trims empty transparent margins around a sprite and centers it on a square canvas
+ * for crisp UI button thumbnails.
+ */
+function toCenteredIconUrl(src: HTMLCanvasElement, size = 40): string {
+  const c = document.createElement('canvas');
+  c.width = size;
+  c.height = size;
+  const g = c.getContext('2d')!;
+  g.imageSmoothingEnabled = false;
+  const pad = 2;
+  const scale = Math.min((size - pad * 2) / src.width, (size - pad * 2) / src.height);
+  const dw = Math.round(src.width * scale);
+  const dh = Math.round(src.height * scale);
+  g.drawImage(src, Math.round((size - dw) / 2), Math.round((size - dh) / 2), dw, dh);
+  return c.toDataURL();
+}
+
 export async function loadSpriteAtlas(): Promise<SpriteAtlas> {
   const img = new Image();
   if (!SPRITE_SHEET_URL.startsWith('data:')) {
@@ -250,129 +512,72 @@ export async function loadSpriteAtlas(): Promise<SpriteAtlas> {
   });
 
   const buildings = {} as Record<FactionId, Record<BuildingType, HTMLCanvasElement>>;
+  const defenses = {} as Record<FactionId, Record<DefenseType, HTMLCanvasElement>>;
   const flags = {} as Record<FactionId, [HTMLCanvasElement, HTMLCanvasElement]>;
   const units = {} as Record<FactionId, Record<MapUnitKind, HTMLCanvasElement>>;
 
+  const waterTile = cropOpaqueTile(img, 1, 2, 3);
+  const cranePipe = cropKeyedSprite(img, 7, 0, 0);
+  const bunkerX = cropKeyedSprite(img, 5, 1, 0);
+  const wallBlock = cropKeyedSprite(img, 7, 1, 0);
+  const jeep = cropKeyedSprite(img, 6, 0, 0);
+
   const fids: FactionId[] = [0, 1, 2, 3, 4];
-  const bTypes: BuildingType[] = ['hq', 'city', 'factory', 'defense', 'port', 'silo'];
-  const uTypes: MapUnitKind[] = ['soldier', 'bazooka', 'tank', 'artillery', 'jet', 'transport', 'warship', 'trade'];
-
-  const createBarracksSprite = (fid: FactionId): HTMLCanvasElement => {
-    const c = document.createElement('canvas');
-    c.width = 40;
-    c.height = 40;
-    const g = c.getContext('2d')!;
-    g.imageSmoothingEnabled = false;
-    const main = fid === 0 ? '#8b9bb4' : fid === 1 ? '#009adc' : fid === 2 ? '#00d99f' : fid === 3 ? '#e43b44' : '#f77622';
-    const light = fid === 0 ? '#c0cbdc' : fid === 1 ? '#5fd4ff' : fid === 2 ? '#6effcf' : fid === 3 ? '#ff8b8e' : '#feae34';
-    const dark = fid === 0 ? '#5a6988' : fid === 1 ? '#0a5e94' : fid === 2 ? '#0b7d60' : fid === 3 ? '#8c222a' : '#a84712';
-    const ol = '#3f2631';
-
-    // Thick pixel outline shadow base
-    g.fillStyle = ol;
-    g.fillRect(4, 15, 32, 22);
-    g.fillRect(10, 8, 20, 9);
-    g.fillRect(16, 2, 4, 8);
-    // Side watch-turret outline
-    g.fillRect(28, 9, 9, 12);
-
-    // Concrete foundation wall
-    g.fillStyle = '#5a6988';
-    g.fillRect(6, 27, 28, 8);
-    g.fillStyle = '#3a4466';
-    g.fillRect(6, 32, 28, 3);
-
-    // Main armored barracks body (faction colored)
-    g.fillStyle = main;
-    g.fillRect(6, 17, 28, 12);
-    g.fillStyle = light;
-    g.fillRect(6, 17, 28, 3);
-    g.fillStyle = dark;
-    g.fillRect(6, 26, 28, 3);
-
-    // Slanted pitched roof hall
-    g.fillStyle = dark;
-    g.fillRect(12, 10, 16, 7);
-    g.fillStyle = main;
-    g.fillRect(12, 10, 16, 4);
-    g.fillStyle = light;
-    g.fillRect(13, 10, 14, 2);
-
-    // Right flank guard tower
-    g.fillStyle = main;
-    g.fillRect(30, 11, 5, 16);
-    g.fillStyle = light;
-    g.fillRect(30, 11, 5, 2);
-    g.fillStyle = ol;
-    g.fillRect(31, 14, 3, 2);
-
-    // Wide armored garage gate (where armies march out!)
-    g.fillStyle = ol;
-    g.fillRect(13, 23, 14, 12);
-    g.fillStyle = '#262b44';
-    g.fillRect(15, 25, 10, 10);
-    // Gate horizontal shutter bars
-    g.fillStyle = '#8b9bb4';
-    g.fillRect(15, 26, 10, 2);
-    g.fillRect(15, 30, 10, 2);
-    // Caution chevron dots
-    g.fillStyle = '#feae34';
-    g.fillRect(11, 31, 2, 3);
-    g.fillRect(27, 31, 2, 3);
-
-    // Twin armored windows
-    g.fillStyle = ol;
-    g.fillRect(8, 20, 4, 4);
-    g.fillRect(28, 20, 4, 4);
-    g.fillStyle = '#75e3ff';
-    g.fillRect(9, 21, 2, 2);
-    g.fillRect(29, 21, 2, 2);
-
-    // Star/shield emblem over barracks entrance
-    g.fillStyle = '#feae34';
-    g.fillRect(18, 19, 4, 4);
-    g.fillStyle = '#ffffff';
-    g.fillRect(19, 20, 2, 2);
-
-    // Flagpole & crisp pennant banner
-    g.fillStyle = ol;
-    g.fillRect(17, 3, 2, 7);
-    g.fillStyle = light;
-    g.fillRect(19, 3, 8, 4);
-    g.fillStyle = ol;
-    g.fillRect(19, 2, 9, 1);
-    g.fillRect(19, 7, 9, 1);
-    g.fillRect(27, 3, 1, 4);
-
-    return c;
-  };
+  const bDirectTypes: BuildingType[] = ['hq', 'city', 'barracks', 'factory', 'defense', 'silo', 'airport'];
+  const uTypes: MapUnitKind[] = [
+    'truck',
+    'cargoTruck',
+    'apc',
+    'tank',
+    'artillery',
+    'jet',
+    'helicopter',
+    'flakVehicle',
+    'transport',
+    'warship',
+    'trade',
+    'soldier',
+    'bazooka',
+  ];
 
   for (const fid of fids) {
     const bRow = FACTIONS[fid].spriteBuildingRow;
     const uRow = FACTIONS[fid].spriteUnitRow;
 
-    buildings[fid] = {} as Record<BuildingType, HTMLCanvasElement>;
-    for (const bt of bTypes) {
-      buildings[fid][bt] = cropKeyedSprite(img, BUILDING_COL[bt], bRow, 1);
-    }
-    buildings[fid].barracks = createBarracksSprite(fid);
-
-    flags[fid] = [
-      cropKeyedSprite(img, 16, bRow, 1),
-      cropKeyedSprite(img, 17, bRow, 1),
-    ];
-
     units[fid] = {} as Record<MapUnitKind, HTMLCanvasElement>;
     for (const ut of uTypes) {
-      units[fid][ut] = cropKeyedSprite(img, UNIT_COL[ut], uRow, 1);
+      units[fid][ut] = cropKeyedSprite(img, UNIT_COL[ut], uRow, 0);
     }
+
+    buildings[fid] = {} as Record<BuildingType, HTMLCanvasElement>;
+    for (const bt of bDirectTypes) {
+      const col = BUILDING_COL[bt]!;
+      buildings[fid][bt] = cropKeyedSprite(img, col, bRow, 0);
+    }
+    // Authentic seaport / harbor dock sprite composed from sheet water + crane + moored boat
+    buildings[fid].port = createPortSprite(fid, waterTile, cranePipe, units[fid].transport);
+
+    // Distinct defense sprites for all 4 defense types (flak uses sheet col 13 twin-barrel AA turret)
+    defenses[fid] = {
+      radar: cropKeyedSprite(img, 12, bRow, 0),                                       // c12 tower: radar dish/sensor
+      sam: createSamLauncherSprite(fid),                                              // angled twin-missile SAM battery on pad
+      flak: cropKeyedSprite(img, 13, bRow, 0),                                        // c13 tower: twin-barrel AA flak turret
+      artillery: createDefensePadSprite(fid, units[fid].artillery, '#f97316'),        // c9 self-propelled artillery on pad
+    };
+
+    flags[fid] = [
+      cropKeyedSprite(img, 16, bRow, 0),
+      cropKeyedSprite(img, 17, bRow, 0),
+    ];
   }
 
-  // Exact bottom-row UI icons
-  const ammoIcon = cropBottomIcon(img, 476, 507);
-  const fuelIcon = cropBottomIcon(img, 517, 549);
-  const flagIcon = cropBottomIcon(img, 603, 636);
-  const heartIcon = cropBottomIcon(img, 644, 681);
+  // Exact bottom-row UI icons from image_a6a07e34.png (y=430..466)
+  const ammoIcon = cropBottomIcon(img, 472, 497);
+  const fuelIcon = cropBottomIcon(img, 512, 539);
+  const lockIcon = cropBottomIcon(img, 557, 582);
+  const flagIcon = cropBottomIcon(img, 600, 624);
+  const heartIcon = cropBottomIcon(img, 640, 669);
+  const cursorIcon = cropBottomIcon(img, 682, 711);
 
   return {
     ready: true,
@@ -381,8 +586,8 @@ export async function loadSpriteAtlas(): Promise<SpriteAtlas> {
       cropOpaqueTile(img, 1, 0, 3),
       cropOpaqueTile(img, 2, 0, 3),
     ],
-    water: cropOpaqueTile(img, 1, 2, 3),
-    waterRipple: cropOpaqueTile(img, 1, 2, 3),
+    water: waterTile,
+    waterRipple: waterTile,
     shoreNW: cropOpaqueTile(img, 0, 1, 2),
     shoreN: cropOpaqueTile(img, 1, 1, 2),
     shoreNE: cropOpaqueTile(img, 2, 1, 2),
@@ -401,14 +606,10 @@ export async function loadSpriteAtlas(): Promise<SpriteAtlas> {
       out.height = road.height;
       const octx = out.getContext('2d')!;
       octx.imageSmoothingEnabled = false;
-      // Draw crisp water beneath bridge deck
-      const wTile = cropOpaqueTile(img, 1, 2, 3);
-      octx.drawImage(wTile, 0, 0, out.width, out.height);
-      // Draw horizontal asphalt bridge deck across middle with guard rails
+      octx.drawImage(waterTile, 0, 0, out.width, out.height);
       const deckY = Math.round(out.height * 0.14);
       const deckH = Math.round(out.height * 0.72);
       octx.drawImage(road, 0, 0, road.width, road.height, 0, deckY, out.width, deckH);
-      // Steel bridge rail highlight & support shadow
       octx.fillStyle = '#3f2631';
       octx.fillRect(0, deckY - 2, out.width, 3);
       octx.fillRect(0, deckY + deckH - 1, out.width, 3);
@@ -417,29 +618,44 @@ export async function loadSpriteAtlas(): Promise<SpriteAtlas> {
       octx.fillRect(0, deckY + deckH - 3, out.width, 2);
       return out;
     })(),
-    mountain: cropKeyedSprite(img, 5, 0, 1),
-    bunkerX: cropKeyedSprite(img, 5, 1, 1),
-    tree1: cropKeyedSprite(img, 4, 5, 1),
-    tree2: cropKeyedSprite(img, 4, 6, 1),
-    bracket: cropKeyedSprite(img, 7, 3, 1),
-    hazard: cropKeyedSprite(img, 7, 4, 1),
+    mountain: cropKeyedSprite(img, 5, 0, 0),
+    jeep,
+    cranePipe,
+    bunkerX,
+    wallBlock,
+    tree1: cropKeyedSprite(img, 4, 5, 0),
+    tree2: cropKeyedSprite(img, 4, 6, 0),
+    bracket: cropKeyedSprite(img, 7, 2, 0),
+    hazard: cropKeyedSprite(img, 7, 3, 0),
     buildings,
+    defenses,
     flags,
     units,
     iconDataUrls: {
-      city: buildings[1].city.toDataURL(),
-      factory: buildings[1].factory.toDataURL(),
-      barracks: buildings[1].barracks.toDataURL(),
-      defense: buildings[1].defense.toDataURL(),
-      port: buildings[1].port.toDataURL(),
-      silo: buildings[1].silo.toDataURL(),
-      flag: flagIcon.toDataURL(),
-      heart: heartIcon.toDataURL(),
-      fuel: fuelIcon.toDataURL(),
-      ammo: ammoIcon.toDataURL(),
-      sword: units[1].tank.toDataURL(),
-      jet: units[1].jet.toDataURL(),
-      warship: units[1].warship.toDataURL(),
+      city: toCenteredIconUrl(buildings[1].city),
+      factory: toCenteredIconUrl(buildings[1].factory),
+      barracks: toCenteredIconUrl(buildings[1].barracks),
+      airport: toCenteredIconUrl(buildings[1].airport),
+      defense: toCenteredIconUrl(defenses[1].flak),
+      flak: toCenteredIconUrl(defenses[1].flak),
+      sam: toCenteredIconUrl(defenses[1].sam),
+      artilleryDef: toCenteredIconUrl(defenses[1].artillery),
+      radar: toCenteredIconUrl(defenses[1].radar),
+      port: toCenteredIconUrl(buildings[1].port),
+      silo: toCenteredIconUrl(buildings[1].silo),
+      wall: toCenteredIconUrl(bunkerX),
+      flag: toCenteredIconUrl(flagIcon),
+      heart: toCenteredIconUrl(heartIcon),
+      fuel: toCenteredIconUrl(fuelIcon),
+      ammo: toCenteredIconUrl(ammoIcon),
+      lock: toCenteredIconUrl(lockIcon),
+      cursor: toCenteredIconUrl(cursorIcon),
+      sword: toCenteredIconUrl(units[1].tank),
+      jet: toCenteredIconUrl(units[1].jet),
+      helicopter: toCenteredIconUrl(units[1].helicopter),
+      warship: toCenteredIconUrl(units[1].warship),
+      trade: toCenteredIconUrl(units[1].trade),
+      transport: toCenteredIconUrl(units[1].transport),
     },
   };
 }

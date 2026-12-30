@@ -11,6 +11,7 @@ import {
   evaluateMatchOutcome,
   findAdjacentWaterTile,
   findAnyCoastNearTarget,
+  findBestAirLaunchTile,
   findBestLandLaunchTile,
   findLandPath,
   findLaunchCoastTile,
@@ -281,6 +282,7 @@ export class GameEngine {
       cities: 0,
       factories: 0,
       barracks: 0,
+      airports: 0,
       defenses: 0,
       ports: 0,
       silos: 0,
@@ -1339,7 +1341,15 @@ export class GameEngine {
       });
       if (src) {
         const kind =
-          sendTroops >= 130 ? 'tank' : sendTroops >= 70 ? 'artillery' : sendTroops >= 35 ? 'bazooka' : 'soldier';
+          sendTroops >= 130
+            ? 'tank'
+            : sendTroops >= 85
+            ? 'artillery'
+            : sendTroops >= 55
+            ? 'apc'
+            : sendTroops >= 32
+            ? 'bazooka'
+            : 'soldier';
         this.units.push({
           id: this.nextId++,
           kind,
@@ -1588,8 +1598,13 @@ export class GameEngine {
       }
       return false;
     }
-    const launch = findBestLandLaunchTile(this.tiles, fid, targetX, targetY);
-    if (!launch) return false;
+    const launch = findBestAirLaunchTile(this.tiles, fid, targetX, targetY);
+    if (!launch) {
+      if (fid === this.localFactionId && !this.serverControlled && !this.demoMode) {
+        this.pushNotification('برای بلند کردن هواپیما ابتدا فرودگاه بسازید!', '#fca5a5');
+      }
+      return false;
+    }
     if (acDef.usesTroops) {
       checkBreakAlly(rawTarget.owner);
       f.troops -= sendTroops;
@@ -1601,7 +1616,7 @@ export class GameEngine {
     const speedMult = hasSupersonic ? 1.25 : 1.0;
     this.units.push({
       id: this.nextId++,
-      kind: 'jet',
+      kind: acType === 'gunship' ? 'helicopter' : 'jet',
       aircraftType: acType,
       owner: fid,
       x: launch.x + 0.5,
@@ -2473,7 +2488,7 @@ export class GameEngine {
           }
 
           // Capture gold bounty (boosted by conquest combo!)
-          if (wasBuilding === 'city' || wasBuilding === 'factory' || wasBuilding === 'barracks' || wasBuilding === 'port' || wasBuilding === 'hq') {
+          if (wasBuilding === 'city' || wasBuilding === 'factory' || wasBuilding === 'barracks' || wasBuilding === 'airport' || wasBuilding === 'port' || wasBuilding === 'hq') {
             const baseBounty = wasBuilding === 'hq' ? 45 : 18;
             const bounty = Math.round(baseBounty * goldMult);
             this.factions[atk.attacker].gold += bounty;
@@ -2584,7 +2599,7 @@ export class GameEngine {
 
       // Loitering patrol aircraft: Fighter (AA interceptor) & Gunship (ground/wall striker)
       if (
-        u.kind === 'jet' &&
+        (u.kind === 'jet' || u.kind === 'helicopter') &&
         (u.aircraftType === 'fighter' || u.aircraftType === 'gunship') &&
         u.deployMode === 'air' &&
         u.loiterTimer !== undefined &&
@@ -2663,7 +2678,7 @@ export class GameEngine {
                 const e = this.units[ei];
                 if (e === u || e.owner === u.owner || e.owner === 0) continue;
                 if (allies[e.owner] && allies[e.owner]! > 0) continue;
-                if (e.kind !== 'jet' && !e.isParatrooper) continue;
+                if (e.kind !== 'jet' && e.kind !== 'helicopter' && !e.isParatrooper) continue;
                 if (Math.hypot(e.x - u.x, e.y - u.y) > 6.8) continue;
                 this.flakTracers.push({
                   startX: u.x,
@@ -2711,7 +2726,7 @@ export class GameEngine {
               for (let ei = this.units.length - 1; ei >= 0; ei--) {
                 const e = this.units[ei];
                 if (e === u || e.owner === u.owner || e.owner === 0) continue;
-                if (e.kind === 'jet' || e.kind === 'trade') continue;
+                if (e.kind === 'jet' || e.kind === 'helicopter' || e.kind === 'trade') continue;
                 if (allies[e.owner] && allies[e.owner]! > 0) continue;
                 if (Math.hypot(e.x - cx, e.y - cy) > 5.5) continue;
                 this.flakTracers.push({
@@ -2865,11 +2880,19 @@ export class GameEngine {
           u.dustAccum = 0;
           this.spawnParticle(u.x, u.y + 0.15, (Math.random() - 0.5) * 0.4, -0.25, '#cbd5e1', 0.12, 0.35);
         }
-      } else if (u.kind === 'jet') {
+      } else if (u.kind === 'jet' || u.kind === 'helicopter') {
         u.dustAccum = (u.dustAccum ?? 0) + dt;
-        if (u.dustAccum >= 0.05) {
+        if (u.dustAccum >= (u.kind === 'helicopter' ? 0.08 : 0.05)) {
           u.dustAccum = 0;
-          this.spawnParticle(u.x, u.y, 0, 0, 'rgba(241, 245, 249, 0.72)', 0.13, 0.38);
+          this.spawnParticle(
+            u.x,
+            u.y,
+            0,
+            0,
+            u.kind === 'helicopter' ? 'rgba(203, 213, 225, 0.4)' : 'rgba(241, 245, 249, 0.72)',
+            u.kind === 'helicopter' ? 0.1 : 0.13,
+            u.kind === 'helicopter' ? 0.25 : 0.38
+          );
         }
       }
 
@@ -2901,7 +2924,7 @@ export class GameEngine {
       if (arrived) {
         // Fighter & Gunship enter loiter patrol orbit upon reaching target tile!
         if (
-          u.kind === 'jet' &&
+          (u.kind === 'jet' || u.kind === 'helicopter') &&
           (u.aircraftType === 'fighter' || u.aircraftType === 'gunship') &&
           u.deployMode === 'air' &&
           u.loiterTimer &&
@@ -3078,7 +3101,7 @@ export class GameEngine {
     const weatherMult = WEATHERS[this.weather].flakMult * (this.activeEvent?.kind === 'radarJam' ? 0.5 : 1.0);
 
     // 1. Anti-Air Interception (Flak & long-range SAM, boosted by friendly Radar stations!)
-    if (this.missiles.length > 0 || this.units.some((u) => u.kind === 'jet')) {
+    if (this.missiles.length > 0 || this.units.some((u) => u.kind === 'jet' || u.kind === 'helicopter')) {
       this.flakAccum += dt;
       if (this.flakAccum >= 0.6) {
         this.flakAccum = 0;
@@ -3141,7 +3164,7 @@ export class GameEngine {
           // Priority B: Shoot down enemy aircraft (transport, fighter, gunship, stealth)!
           for (let ui = this.units.length - 1; ui >= 0; ui--) {
             const u = this.units[ui];
-            if (u.kind !== 'jet' || u.owner === fid || u.owner === 0) continue;
+            if ((u.kind !== 'jet' && u.kind !== 'helicopter') || u.owner === fid || u.owner === 0) continue;
             if (allies[u.owner] && allies[u.owner]! > 0) continue;
             const dist = Math.hypot(u.x - (t.x + 0.5), u.y - (t.y + 0.5));
             if (dist > effRadius) continue;
@@ -3213,7 +3236,7 @@ export class GameEngine {
       for (let ui = this.units.length - 1; ui >= 0; ui--) {
         const u = this.units[ui];
         if (u.owner === fid || u.owner === 0) continue;
-        if (u.kind === 'trade' || u.kind === 'jet') continue;
+        if (u.kind === 'trade' || u.kind === 'jet' || u.kind === 'helicopter') continue;
         if (allies[u.owner] && allies[u.owner]! > 0) continue;
         const dist = Math.hypot(u.x - (t.x + 0.5), u.y - (t.y + 0.5));
         if (dist > dDef.artilleryRadius) continue;
@@ -3699,7 +3722,7 @@ export class GameEngine {
 
     if (bordersFaction(this.tiles, crate.x, crate.y, fid)) {
       this.launchAttack(fid, crate.x, crate.y, 0.3);
-    } else if (!savingForMissile && bot.gold >= this.getDeployCost(fid, 'air') + 10) {
+    } else if (!savingForMissile && this.factions[fid].airports > 0 && bot.gold >= this.getDeployCost(fid, 'air') + 10) {
       this.dispatchTroops(fid, crate.x, crate.y, 0.24, 'air');
     } else if (dist < 22) {
       this.dispatchTroops(fid, crate.x, crate.y, 0.26, 'tank');
@@ -3860,9 +3883,9 @@ export class GameEngine {
 
     const needSilo = bot.silos === 0 && this.elapsed > 18 && bot.tilesOwned >= 18;
     const maxSilos = archetype === 'aggressive' ? 3 : 2;
-    let priority: BuildingType[] = ['city', 'factory', 'defense', 'barracks', 'port', 'silo'];
-    if (archetype === 'fortress') priority = ['defense', 'factory', 'barracks', 'city', 'silo', 'port'];
-    else if (archetype === 'aggressive') priority = ['barracks', 'defense', 'city', 'factory', 'silo', 'port'];
+    let priority: BuildingType[] = ['city', 'factory', 'defense', 'barracks', 'airport', 'port', 'silo'];
+    if (archetype === 'fortress') priority = ['defense', 'factory', 'barracks', 'city', 'airport', 'silo', 'port'];
+    else if (archetype === 'aggressive') priority = ['barracks', 'defense', 'airport', 'city', 'factory', 'silo', 'port'];
     if (needSilo) {
       priority = ['silo', ...priority.filter((p) => p !== 'silo')];
     }
@@ -3878,6 +3901,7 @@ export class GameEngine {
     for (const bt of priority) {
       if (bt === 'defense' && bot.defenses >= 6) continue;
       if (bt === 'barracks' && bot.barracks >= 3) continue;
+      if (bt === 'airport' && bot.airports >= 2) continue;
       if (bt === 'silo' && bot.silos >= maxSilos) continue;
       if (bt === 'port' && bot.ports >= 3) continue;
       if (bot.gold < BUILDING_CONFIG[bt].cost) continue;
