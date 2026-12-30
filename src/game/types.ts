@@ -176,24 +176,24 @@ export const DEFENSES: Record<DefenseType, DefenseDef> = {
   flak: {
     id: 'flak',
     name: 'ضدهوایی',
-    shortDesc: 'متعادل · رهگیری هوایی + توپخانه نزدیک',
+    shortDesc: 'آتش سریع · رهگیری هوایی + توپخانه نزدیک',
     cost: 65,
     accentHex: '#feae34',
-    aaRadius: 7.5,
-    aaChance: 0.22,
-    artilleryRadius: 5.2,
-    artilleryDamage: 12,
+    aaRadius: 8.5,
+    aaChance: 0.48,
+    artilleryRadius: 5.5,
+    artilleryDamage: 13,
     radarRadius: 0,
     wallDamage: 0,
   },
   sam: {
     id: 'sam',
     name: 'موشک‌انداز سام',
-    shortDesc: 'برد بلند هوایی · شکار جنگنده و بمب',
+    shortDesc: 'برد بلند هوایی · شکار قطعی جنگنده و بمب',
     cost: 110,
     accentHex: '#38bdf8',
-    aaRadius: 11.5,
-    aaChance: 0.42,
+    aaRadius: 13.0,
+    aaChance: 0.72,
     artilleryRadius: 0,
     artilleryDamage: 0,
     radarRadius: 0,
@@ -207,10 +207,10 @@ export const DEFENSES: Record<DefenseType, DefenseDef> = {
     accentHex: '#f97316',
     aaRadius: 0,
     aaChance: 0,
-    artilleryRadius: 8.0,
-    artilleryDamage: 24,
+    artilleryRadius: 8.5,
+    artilleryDamage: 26,
     radarRadius: 0,
-    wallDamage: 12,
+    wallDamage: 14,
   },
   radar: {
     id: 'radar',
@@ -222,7 +222,7 @@ export const DEFENSES: Record<DefenseType, DefenseDef> = {
     aaChance: 0,
     artilleryRadius: 0,
     artilleryDamage: 0,
-    radarRadius: 10.0,
+    radarRadius: 11.5,
     wallDamage: 0,
   },
 };
@@ -269,7 +269,7 @@ export const AIRCRAFT_TYPES: Record<AircraftType, AircraftDef> = {
     accentHex: '#38bdf8',
     usesTroops: false,
     loiterSec: 11,
-    evasion: 0.45,
+    evasion: 0.22,
   },
   gunship: {
     id: 'gunship',
@@ -280,7 +280,7 @@ export const AIRCRAFT_TYPES: Record<AircraftType, AircraftDef> = {
     accentHex: '#f97316',
     usesTroops: false,
     loiterSec: 12,
-    evasion: 0.1,
+    evasion: 0.05,
   },
   stealth: {
     id: 'stealth',
@@ -291,7 +291,7 @@ export const AIRCRAFT_TYPES: Record<AircraftType, AircraftDef> = {
     accentHex: '#a78bfa',
     usesTroops: true,
     loiterSec: 0,
-    evasion: 0.8,
+    evasion: 0.48,
   },
 };
 
@@ -958,6 +958,52 @@ export interface FlakTracer {
   color: string;
   life: number;
   maxLife: number;
+  kind?: 'flak' | 'artillery' | 'fighter' | 'sam';
+}
+
+export interface SamInterceptor {
+  id: number;
+  owner: FactionId;
+  startX: number;
+  startY: number;
+  targetX: number;
+  targetY: number;
+  progress: number;
+  duration: number;
+  color: string;
+  smokeAccum: number;
+}
+
+export interface FallingWreck {
+  id: number;
+  owner: FactionId;
+  aircraftKind: 'jet' | 'helicopter';
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  altitude: number; // starts ~1.35 and hits ground at 0
+  fallSpeed: number;
+  rot: number;
+  rotSpeed: number;
+  smokeAccum: number;
+  blastRadius: number;
+  isBomber: boolean;
+  damage: number;
+  label: string;
+}
+
+export interface GroundWreck {
+  id: number;
+  owner: FactionId;
+  aircraftKind: 'jet' | 'helicopter';
+  x: number;
+  y: number;
+  rot: number;
+  life: number;
+  maxLife: number;
+  smokeAccum: number;
+  scale: number;
 }
 
 export interface PendingMissile {

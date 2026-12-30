@@ -1,9 +1,11 @@
 import { sound } from './audio';
 import { generateMap, inBounds, tileIndex } from './mapGen';
 import {
+  applyAircraftCrashToTiles,
   bordersFaction,
   canBuildOnTile,
   canBuildWallOnTile,
+  computeAaInterceptChance,
   computeCaptureCost,
   computeDefenseAuraBonus,
   computeTileDefenseBonus,
@@ -45,11 +47,13 @@ import {
   FactionId,
   FACTIONS,
   FactionState,
+  FallingWreck,
   FloatingText,
   FlakTracer,
   GamePhase,
   GameSnapshot,
   GameSyncPayload,
+  GroundWreck,
   HEROES,
   HeroId,
   HudNotification,
@@ -62,6 +66,7 @@ import {
   Particle,
   PendingMissile,
   PLAYABLE_FACTIONS,
+  SamInterceptor,
   Shockwave,
   SupplyCrate,
   SupplyCrateKind,
@@ -112,6 +117,9 @@ export class GameEngine {
   public pendingMissiles: PendingMissile[] = [];
   public shockwaves: Shockwave[] = [];
   public flakTracers: FlakTracer[] = [];
+  public samInterceptors: SamInterceptor[] = [];
+  public fallingWrecks: FallingWreck[] = [];
+  public groundWrecks: GroundWreck[] = [];
   public floatingTexts: FloatingText[] = [];
   public notifications: HudNotification[] = [];
   public particles: Particle[] = [];
@@ -335,6 +343,9 @@ export class GameEngine {
     this.pendingMissiles = [];
     this.shockwaves = [];
     this.flakTracers = [];
+    this.samInterceptors = [];
+    this.fallingWrecks = [];
+    this.groundWrecks = [];
     this.supplyCrates = [];
     this.pings = [];
     this.eventBanner = null;
@@ -2018,9 +2029,10 @@ export class GameEngine {
       }
     }
 
-    // Synchronized bomber jets + falling bombs + AA flak turret interception!
+    // Synchronized bomber jets + falling bombs + AA flak turret interception + crashing wreckage!
     this.updateMissiles(simDt);
     this.updateAirDefense(simDt);
+    this.updateWrecksAndSams(simDt);
 
     // AI Bot Decisions
     this.updateBots(simDt);
@@ -2652,17 +2664,28 @@ export class GameEngine {
                   color: '#38bdf8',
                   life: 0.24,
                   maxLife: 0.24,
+                  kind: 'fighter',
                 });
                 m.intercepted = true;
                 m.bombDetonated = true;
+                this.spawnFallingWreck(
+                  m.owner,
+                  'jet',
+                  mPos.x,
+                  mPos.y,
+                  Math.cos(m.headingRad) * 4.2,
+                  Math.sin(m.headingRad) * 4.2,
+                  true,
+                  BOMBS[m.bombType].name
+                );
                 this.shockwaves.push({
                   x: mPos.x,
                   y: mPos.y,
                   radius: 0.2,
-                  maxRadius: 2.8,
+                  maxRadius: 2.9,
                   color: '#38bdf8',
-                  life: 0.45,
-                  maxLife: 0.45,
+                  life: 0.42,
+                  maxLife: 0.42,
                 });
                 if (!this.demoMode) {
                   this.addFloatingText(mPos.x, mPos.y - 0.35, 'شکار توسط جنگنده!', '#38bdf8');
@@ -2679,17 +2702,43 @@ export class GameEngine {
                 if (e === u || e.owner === u.owner || e.owner === 0) continue;
                 if (allies[e.owner] && allies[e.owner]! > 0) continue;
                 if (e.kind !== 'jet' && e.kind !== 'helicopter' && !e.isParatrooper) continue;
-                if (Math.hypot(e.x - u.x, e.y - u.y) > 6.8) continue;
+                if (Math.hypot(e.x - u.x, e.y - u.y) > 7.2) continue;
                 this.flakTracers.push({
                   startX: u.x,
                   startY: u.y,
                   endX: e.x,
                   endY: e.y,
                   color: '#7dd3fc',
-                  life: 0.2,
-                  maxLife: 0.2,
+                  life: 0.22,
+                  maxLife: 0.22,
+                  kind: 'fighter',
                 });
-                this.spawnParticle(e.x, e.y, (Math.random() - 0.5) * 2.2, (Math.random() - 0.5) * 2.2, '#38bdf8', 0.22, 0.36);
+                for (let sp = 0; sp < 4; sp++) {
+                  this.spawnParticle(
+                    e.x,
+                    e.y,
+                    (Math.random() - 0.5) * 3.0,
+                    (Math.random() - 0.5) * 3.0,
+                    sp % 2 === 0 ? '#fde047' : '#38bdf8',
+                    0.2,
+                    0.35
+                  );
+                }
+                if (e.kind === 'jet' || e.kind === 'helicopter') {
+                  const dx = e.targetX - e.x;
+                  const dy = e.targetY - e.y;
+                  const mag = Math.max(0.1, Math.hypot(dx, dy));
+                  this.spawnFallingWreck(
+                    e.owner,
+                    e.kind,
+                    e.x,
+                    e.y,
+                    (dx / mag) * 3.2,
+                    (dy / mag) * 3.2,
+                    false,
+                    AIRCRAFT_TYPES[e.aircraftType ?? 'transport'].name
+                  );
+                }
                 this.units.splice(ei, 1);
                 if (ei < i) i--;
                 if (!this.demoMode) {
@@ -3097,13 +3146,243 @@ export class GameEngine {
     };
   }
 
-  private updateAirDefense(dt: number) {
-    const weatherMult = WEATHERS[this.weather].flakMult * (this.activeEvent?.kind === 'radarJam' ? 0.5 : 1.0);
+  public spawnFallingWreck(
+    owner: FactionId,
+    aircraftKind: 'jet' | 'helicopter',
+    x: number,
+    y: number,
+    vx: number,
+    vy: number,
+    isBomber: boolean,
+    label: string
+  ) {
+    // Cap active falling/ground wrecks for silky 60fps performance
+    if (this.fallingWrecks.length >= 24) this.fallingWrecks.shift();
 
-    // 1. Anti-Air Interception (Flak & long-range SAM, boosted by friendly Radar stations!)
+    // Mid-air breakup fireball burst + dark debris puff
+    for (let k = 0; k < 10; k++) {
+      const ang = Math.random() * Math.PI * 2;
+      const spd = 1.2 + Math.random() * 2.8;
+      const col = k < 4 ? '#fef08a' : k < 7 ? '#f97316' : '#334155';
+      this.spawnParticle(x, y, Math.cos(ang) * spd, Math.sin(ang) * spd, col, 0.2 + Math.random() * 0.14, 0.48 + Math.random() * 0.22);
+    }
+
+    this.fallingWrecks.push({
+      id: this.nextId++,
+      owner,
+      aircraftKind,
+      x,
+      y,
+      vx: vx + (Math.random() - 0.5) * 1.6,
+      vy: vy + (Math.random() - 0.5) * 1.6,
+      altitude: aircraftKind === 'helicopter' ? 1.05 : 1.38,
+      fallSpeed: aircraftKind === 'helicopter' ? 1.05 : 1.18,
+      rot: Math.atan2(vy, vx),
+      rotSpeed: (Math.random() < 0.5 ? -1 : 1) * (aircraftKind === 'helicopter' ? 9.5 : 5.2),
+      smokeAccum: 0,
+      blastRadius: isBomber ? 2.6 : aircraftKind === 'helicopter' ? 1.85 : 2.15,
+      isBomber,
+      damage: isBomber ? 46 : aircraftKind === 'helicopter' ? 28 : 34,
+      label,
+    });
+  }
+
+  private detonateFallingWreck(w: FallingWreck) {
+    const report = applyAircraftCrashToTiles(
+      this.tiles,
+      this.factions,
+      w.x,
+      w.y,
+      w.blastRadius,
+      w.isBomber,
+      w.damage
+    );
+
+    if (report.hitWater) {
+      // Dramatic water splash plume if it plunges into sea/river!
+      this.shockwaves.push({
+        x: w.x,
+        y: w.y,
+        radius: 0.2,
+        maxRadius: 2.2,
+        color: '#bae6fd',
+        life: 0.45,
+        maxLife: 0.45,
+      });
+      for (let k = 0; k < 14; k++) {
+        const ang = Math.random() * Math.PI * 2;
+        const spd = 1.0 + Math.random() * 2.5;
+        this.spawnParticle(w.x, w.y, Math.cos(ang) * spd, Math.sin(ang) * spd - 0.8, k % 2 === 0 ? '#e0f2fe' : '#38bdf8', 0.24, 0.55);
+      }
+      return;
+    }
+
+    // Damage enemy/nearby ground units inside crash wreckage radius
+    for (let ui = this.units.length - 1; ui >= 0; ui--) {
+      const u = this.units[ui];
+      if (u.kind === 'jet' || u.kind === 'helicopter' || u.kind === 'trade') continue;
+      const d = Math.hypot(u.x - w.x, u.y - w.y);
+      if (d > w.blastRadius) continue;
+      if (typeof u.payloadTroops === 'number') {
+        u.payloadTroops -= w.damage * 0.9;
+        if (u.payloadTroops <= 6) this.units.splice(ui, 1);
+      } else {
+        u.hp = (u.hp ?? 30) - w.damage * 1.6;
+        if (u.hp <= 0) this.units.splice(ui, 1);
+      }
+    }
+
+    // Damage active attack waves marching through the crash zone
+    for (const atk of this.attacks) {
+      if (atk.troops <= 1) continue;
+      if (Math.hypot(atk.targetX + 0.5 - w.x, atk.targetY + 0.5 - w.y) <= w.blastRadius + 0.4) {
+        atk.troops = Math.max(0, atk.troops - Math.round(w.damage * 0.8));
+      }
+    }
+
+    // Leave persistent smoldering wreckage on the scorched tile!
+    if (this.groundWrecks.length >= 28) this.groundWrecks.shift();
+    this.groundWrecks.push({
+      id: this.nextId++,
+      owner: w.owner,
+      aircraftKind: w.aircraftKind,
+      x: w.x,
+      y: w.y,
+      rot: w.rot,
+      life: w.isBomber ? 18 : 14,
+      maxLife: w.isBomber ? 18 : 14,
+      smokeAccum: 0,
+      scale: w.isBomber ? 1.25 : 1.0,
+    });
+
+    // Multi-ring shockwave + fireball + flying debris shards + screen shake
+    this.shockwaves.push({
+      x: w.x,
+      y: w.y,
+      radius: 0.25,
+      maxRadius: w.blastRadius * 1.45,
+      color: '#f97316',
+      life: 0.55,
+      maxLife: 0.55,
+    });
+    this.shockwaves.push({
+      x: w.x,
+      y: w.y,
+      radius: 0.15,
+      maxRadius: w.blastRadius * 0.95,
+      color: '#fef08a',
+      life: 0.35,
+      maxLife: 0.35,
+    });
+    for (let k = 0; k < 24; k++) {
+      const ang = Math.random() * Math.PI * 2;
+      const spd = 1.4 + Math.random() * (w.isBomber ? 4.8 : 3.6);
+      const col =
+        k < 6 ? '#fef08a' : k < 13 ? '#f97316' : k < 19 ? '#ef4444' : '#1e293b';
+      this.spawnParticle(
+        w.x,
+        w.y,
+        Math.cos(ang) * spd,
+        Math.sin(ang) * spd - 0.6,
+        col,
+        0.18 + Math.random() * 0.18,
+        0.55 + Math.random() * 0.45
+      );
+    }
+
+    this.trauma = Math.min(1, this.trauma + (w.isBomber ? 0.62 : 0.42));
+    this.flashAlpha = Math.max(this.flashAlpha, w.isBomber ? 0.26 : 0.14);
+    if (!this.demoMode && !this.serverControlled) sound.playPlaneCrash();
+
+    if (!this.demoMode) {
+      if (report.destroyedBuildings > 0) {
+        this.addFloatingText(w.x, w.y - 0.55, 'لاشه ساختمان را نابود کرد!', '#fb923c');
+        this.pushNotification(`لاشه ${w.label} روی یک ساختمان سقوط کرد و آن را نابود کرد!`, '#fb923c');
+      } else if (report.breachedWalls > 0) {
+        this.addFloatingText(w.x, w.y - 0.5, 'لاشه دیوار را فرو ریخت!', '#fde047');
+      } else {
+        this.addFloatingText(w.x, w.y - 0.45, 'سقوط لاشه!', '#fca5a5');
+      }
+    }
+    if (report.destroyedBuildings > 0) {
+      recomputeFactionStats(this.tiles, this.factions, this.difficulty, this.heroId, this.factionHeroes);
+    }
+  }
+
+  private updateWrecksAndSams(dt: number) {
+    // Update curving SAM homing interceptor rockets
+    for (let i = this.samInterceptors.length - 1; i >= 0; i--) {
+      const s = this.samInterceptors[i];
+      s.progress += dt / s.duration;
+      s.smokeAccum += dt;
+      const u = Math.min(1, s.progress);
+      const sx = s.startX + (s.targetX - s.startX) * u;
+      const sy = s.startY + (s.targetY - s.startY) * u - Math.sin(u * Math.PI) * 1.15;
+      if (s.smokeAccum >= 0.025) {
+        s.smokeAccum = 0;
+        this.spawnParticle(sx, sy, (Math.random() - 0.5) * 0.25, (Math.random() - 0.5) * 0.25, '#e2e8f0', 0.16, 0.42);
+        this.spawnParticle(sx, sy, 0, 0, s.color, 0.11, 0.16);
+      }
+      if (s.progress >= 1) {
+        this.samInterceptors.splice(i, 1);
+      }
+    }
+
+    // Update spiraling flaming falling wrecks until ground impact
+    for (let i = this.fallingWrecks.length - 1; i >= 0; i--) {
+      const w = this.fallingWrecks[i];
+      w.x = Math.max(0.5, Math.min(MAP_WIDTH - 0.5, w.x + w.vx * dt));
+      w.y = Math.max(0.5, Math.min(MAP_HEIGHT - 0.5, w.y + w.vy * dt));
+      w.vx *= Math.max(0, 1 - dt * 0.55);
+      w.vy *= Math.max(0, 1 - dt * 0.55);
+      w.rot += w.rotSpeed * dt;
+      w.altitude -= w.fallSpeed * dt;
+
+      w.smokeAccum += dt;
+      if (w.smokeAccum >= 0.03) {
+        w.smokeAccum = 0;
+        const py = w.y - w.altitude * 0.9;
+        // Thick black smoke + blazing orange flame tail following the falling fuselage!
+        this.spawnParticle(w.x, py, (Math.random() - 0.5) * 0.6, -0.5, '#1e293b', 0.26, 0.72);
+        this.spawnParticle(w.x, py, (Math.random() - 0.5) * 0.8, (Math.random() - 0.5) * 0.8, Math.random() < 0.5 ? '#f97316' : '#fde047', 0.18, 0.28);
+      }
+
+      if (w.altitude <= 0) {
+        this.detonateFallingWreck(w);
+        this.fallingWrecks.splice(i, 1);
+      }
+    }
+
+    // Update persistent smoldering ground wreckage plumes
+    for (let i = this.groundWrecks.length - 1; i >= 0; i--) {
+      const g = this.groundWrecks[i];
+      g.life -= dt;
+      g.smokeAccum += dt;
+      if (g.smokeAccum >= 0.18) {
+        g.smokeAccum = 0;
+        this.spawnParticle(
+          g.x + (Math.random() - 0.5) * 0.35,
+          g.y + (Math.random() - 0.5) * 0.35,
+          0.18 + Math.random() * 0.2,
+          -0.65 - Math.random() * 0.35,
+          Math.random() < 0.72 ? 'rgba(30, 41, 59, 0.78)' : '#f97316',
+          0.22 + Math.random() * 0.08,
+          0.95
+        );
+      }
+      if (g.life <= 0) {
+        this.groundWrecks.splice(i, 1);
+      }
+    }
+  }
+
+  private updateAirDefense(dt: number) {
+    const weatherMult = WEATHERS[this.weather].flakMult * (this.activeEvent?.kind === 'radarJam' ? 0.55 : 1.0);
+
+    // 1. Rapid, Lethal Anti-Air Interception (Flak & long-range SAM, boosted by friendly Radar stations!)
     if (this.missiles.length > 0 || this.units.some((u) => u.kind === 'jet' || u.kind === 'helicopter')) {
       this.flakAccum += dt;
-      if (this.flakAccum >= 0.6) {
+      if (this.flakAccum >= 0.34) {
         this.flakAccum = 0;
 
         for (const t of this.tiles) {
@@ -3114,103 +3393,199 @@ export class GameEngine {
           const fid = t.owner;
           const allies = this.factions[fid].allies;
           const radarBoost = hasActiveRadarNear(this.tiles, t.x, t.y, fid);
-          const effRadius = dDef.aaRadius + (radarBoost ? 2.0 : 0);
-          const effChance = Math.min(0.92, (dDef.aaChance + (radarBoost ? 0.18 : 0)) * weatherMult);
+          const effRadius = dDef.aaRadius + (radarBoost ? 2.5 : 0);
           let firedAA = false;
 
-          // Priority A: Intercept incoming bomber jets / bombs
+          // Priority A: Intercept nearest incoming bomber jet / bomb payload
+          let bestMissile: { m: MissileFlight; pos: { x: number; y: number }; dist: number } | null = null;
           for (const m of this.missiles) {
             if (m.owner === fid || m.bombDetonated || m.intercepted) continue;
             if (allies[m.owner] && allies[m.owner]! > 0) continue;
             const pos = this.getJetWorldPos(m);
             const dist = Math.hypot(pos.x - (t.x + 0.5), pos.y - (t.y + 0.5));
-            if (dist > effRadius) continue;
+            if (dist <= effRadius && (!bestMissile || dist < bestMissile.dist)) {
+              bestMissile = { m, pos, dist };
+            }
+          }
+
+          if (bestMissile) {
+            const { m, pos } = bestMissile;
+            const isSam = dDef.id === 'sam';
+            const hitChance = computeAaInterceptChance(dDef.aaChance, radarBoost, weatherMult, 0, true);
 
             this.flakTracers.push({
               startX: t.x + 0.5,
               startY: t.y + 0.5,
               endX: pos.x,
               endY: pos.y,
-              color: dDef.id === 'sam' ? '#38bdf8' : fid === 1 ? '#7dd3fc' : '#fde047',
-              life: dDef.id === 'sam' ? 0.3 : 0.24,
-              maxLife: dDef.id === 'sam' ? 0.3 : 0.24,
+              color: isSam ? '#38bdf8' : fid === 1 ? '#fef08a' : '#fde047',
+              life: isSam ? 0.34 : 0.28,
+              maxLife: isSam ? 0.34 : 0.28,
+              kind: isSam ? 'sam' : 'flak',
             });
-            if (!this.demoMode && !this.serverControlled) sound.playFlakShot();
-            this.spawnParticle(pos.x, pos.y, (Math.random() - 0.5) * 1.4, (Math.random() - 0.5) * 1.4, dDef.accentHex, 0.26, 0.28);
+            if (isSam) {
+              this.samInterceptors.push({
+                id: this.nextId++,
+                owner: fid,
+                startX: t.x + 0.5,
+                startY: t.y + 0.5,
+                targetX: pos.x,
+                targetY: pos.y,
+                progress: 0,
+                duration: 0.24,
+                color: '#38bdf8',
+                smokeAccum: 0,
+              });
+              if (!this.demoMode && !this.serverControlled) sound.playSamLaunch();
+            } else {
+              if (!this.demoMode && !this.serverControlled) sound.playFlakShot();
+            }
 
-            if (Math.random() < effChance) {
+            // Airburst flak cloud + fiery spark around target bomber
+            for (let k = 0; k < 4; k++) {
+              this.spawnParticle(
+                pos.x + (Math.random() - 0.5) * 0.7,
+                pos.y + (Math.random() - 0.5) * 0.7,
+                (Math.random() - 0.5) * 1.4,
+                (Math.random() - 0.5) * 1.4,
+                k < 2 ? '#334155' : dDef.accentHex,
+                0.22,
+                0.35
+              );
+            }
+
+            if (Math.random() < hitChance) {
               m.intercepted = true;
               m.bombDetonated = true;
+              this.spawnFallingWreck(
+                m.owner,
+                'jet',
+                pos.x,
+                pos.y,
+                Math.cos(m.headingRad) * 4.5,
+                Math.sin(m.headingRad) * 4.5,
+                true,
+                BOMBS[m.bombType].name
+              );
               this.shockwaves.push({
                 x: pos.x,
                 y: pos.y,
                 radius: 0.2,
-                maxRadius: 3.0,
-                color: '#7dd3fc',
-                life: 0.45,
-                maxLife: 0.45,
+                maxRadius: 3.2,
+                color: isSam ? '#38bdf8' : '#fde047',
+                life: 0.48,
+                maxLife: 0.48,
               });
               if (!this.demoMode) {
-                this.addFloatingText(pos.x, pos.y - 0.4, dDef.id === 'sam' ? 'رهگیری سام!' : 'رهگیری شد!', '#7dd3fc');
-                this.pushNotification(`پدافند ${dDef.name} ${FACTIONS[fid].name} یک بمب را رهگیری کرد!`, '#7dd3fc');
+                this.addFloatingText(pos.x, pos.y - 0.4, isSam ? 'رهگیری سام!' : 'بمب‌افکن سقوط کرد!', '#7dd3fc');
+                this.pushNotification(`پدافند ${dDef.name} ${FACTIONS[fid].name} یک بمب‌افکن را سرنگون کرد!`, '#7dd3fc');
               }
             }
             firedAA = true;
-            break;
           }
 
           if (firedAA) continue;
 
-          // Priority B: Shoot down enemy aircraft (transport, fighter, gunship, stealth)!
+          // Priority B: Shoot down nearest enemy aircraft (transport, fighter, gunship, stealth)!
+          let bestIdx = -1;
+          let bestDist = Infinity;
           for (let ui = this.units.length - 1; ui >= 0; ui--) {
             const u = this.units[ui];
             if ((u.kind !== 'jet' && u.kind !== 'helicopter') || u.owner === fid || u.owner === 0) continue;
             if (allies[u.owner] && allies[u.owner]! > 0) continue;
             const dist = Math.hypot(u.x - (t.x + 0.5), u.y - (t.y + 0.5));
-            if (dist > effRadius) continue;
+            if (dist <= effRadius && dist < bestDist) {
+              bestDist = dist;
+              bestIdx = ui;
+            }
+          }
 
+          if (bestIdx !== -1) {
+            const u = this.units[bestIdx];
             const acType = u.aircraftType ?? 'transport';
             const acDef = AIRCRAFT_TYPES[acType];
-            // Radar dramatically strips stealth evasion (0.8 -> 0.35)!
+            const isSam = dDef.id === 'sam';
             const stealthExposed = acType === 'stealth' && hasActiveRadarNear(this.tiles, u.x, u.y, fid);
-            const evasion = stealthExposed ? 0.35 : acDef.evasion;
+            const hitChance = computeAaInterceptChance(
+              dDef.aaChance,
+              radarBoost,
+              weatherMult,
+              acDef.evasion,
+              stealthExposed
+            );
 
             this.flakTracers.push({
               startX: t.x + 0.5,
               startY: t.y + 0.5,
               endX: u.x,
               endY: u.y,
-              color: dDef.id === 'sam' ? '#38bdf8' : '#fde047',
-              life: 0.26,
-              maxLife: 0.26,
+              color: isSam ? '#38bdf8' : '#fde047',
+              life: isSam ? 0.34 : 0.28,
+              maxLife: isSam ? 0.34 : 0.28,
+              kind: isSam ? 'sam' : 'flak',
             });
-            if (!this.demoMode && !this.serverControlled && fid === this.localFactionId) sound.playFlakShot();
-
-            // Check stealth / maneuver evasion before rolling hit
-            if (Math.random() < evasion) {
-              if (acType === 'stealth' && !this.demoMode) {
-                this.addFloatingText(u.x, u.y - 0.3, 'گریز از رادار', '#a78bfa');
-              }
-              break;
+            if (isSam) {
+              this.samInterceptors.push({
+                id: this.nextId++,
+                owner: fid,
+                startX: t.x + 0.5,
+                startY: t.y + 0.5,
+                targetX: u.x,
+                targetY: u.y,
+                progress: 0,
+                duration: 0.24,
+                color: '#38bdf8',
+                smokeAccum: 0,
+              });
+              if (!this.demoMode && !this.serverControlled && fid === this.localFactionId) sound.playSamLaunch();
+            } else {
+              if (!this.demoMode && !this.serverControlled && fid === this.localFactionId) sound.playFlakShot();
             }
 
-            if (Math.random() < effChance) {
+            // Flak smoke burst cloud right next to the aircraft
+            for (let k = 0; k < 4; k++) {
+              this.spawnParticle(
+                u.x + (Math.random() - 0.5) * 0.65,
+                u.y + (Math.random() - 0.5) * 0.65,
+                (Math.random() - 0.5) * 1.4,
+                (Math.random() - 0.5) * 1.4,
+                k < 2 ? '#475569' : dDef.accentHex,
+                0.22,
+                0.35
+              );
+            }
+
+            if (Math.random() < hitChance) {
+              const dx = u.targetX - u.x;
+              const dy = u.targetY - u.y;
+              const mag = Math.max(0.1, Math.hypot(dx, dy));
+              const flySpeed = u.kind === 'helicopter' ? 2.2 : 4.1;
+              this.spawnFallingWreck(
+                u.owner,
+                u.kind === 'helicopter' ? 'helicopter' : 'jet',
+                u.x,
+                u.y,
+                (dx / mag) * flySpeed,
+                (dy / mag) * flySpeed,
+                false,
+                acDef.name
+              );
               this.shockwaves.push({
                 x: u.x,
                 y: u.y,
                 radius: 0.2,
-                maxRadius: 2.4,
+                maxRadius: 2.6,
                 color: dDef.accentHex,
-                life: 0.4,
-                maxLife: 0.4,
+                life: 0.42,
+                maxLife: 0.42,
               });
-              this.spawnParticle(u.x, u.y, (Math.random() - 0.5) * 2.2, (Math.random() - 0.5) * 2.2, '#f97316', 0.24, 0.38);
               if (!this.demoMode) {
                 this.addFloatingText(u.x, u.y - 0.45, `${acDef.name} سرنگون شد!`, '#fca5a5');
               }
-              this.units.splice(ui, 1);
+              this.units.splice(bestIdx, 1);
+            } else if (acType === 'stealth' && !this.demoMode && Math.random() < 0.45) {
+              this.addFloatingText(u.x, u.y - 0.3, 'گریز از رادار', '#a78bfa');
             }
-            break;
           }
         }
       }
@@ -3218,7 +3593,7 @@ export class GameEngine {
 
     // 2. Active Perimeter Artillery (Flak short-range & Heavy Artillery long-range + wall shelling!)
     this.turretArtilleryAccum += dt;
-    if (this.turretArtilleryAccum < 0.95) return;
+    if (this.turretArtilleryAccum < 0.85) return;
     this.turretArtilleryAccum = 0;
 
     for (const t of this.tiles) {
@@ -3247,14 +3622,15 @@ export class GameEngine {
           endX: u.x,
           endY: u.y,
           color: dDef.id === 'artillery' ? '#f97316' : fid === 1 ? '#feae34' : '#fb923c',
-          life: 0.24,
-          maxLife: 0.24,
+          life: 0.3,
+          maxLife: 0.3,
+          kind: dDef.id === 'artillery' ? 'artillery' : 'flak',
         });
         if (!this.demoMode && !this.serverControlled && fid === this.localFactionId) {
           sound.playFlakShot();
         }
-        for (let k = 0; k < 5; k++) {
-          this.spawnParticle(u.x, u.y, (Math.random() - 0.5) * 2.2, (Math.random() - 0.5) * 2.2, dDef.accentHex, 0.16, 0.28);
+        for (let k = 0; k < 6; k++) {
+          this.spawnParticle(u.x, u.y, (Math.random() - 0.5) * 2.6, (Math.random() - 0.5) * 2.6, k % 2 === 0 ? dDef.accentHex : '#475569', 0.18, 0.34);
         }
 
         if (typeof u.payloadTroops === 'number') {
@@ -3265,10 +3641,10 @@ export class GameEngine {
               x: u.x,
               y: u.y,
               radius: 0.15,
-              maxRadius: 1.8,
+              maxRadius: 1.9,
               color: dDef.accentHex,
-              life: 0.32,
-              maxLife: 0.32,
+              life: 0.34,
+              maxLife: 0.34,
             });
             this.addFloatingText(u.x, u.y - 0.55, 'نابود شد!', '#fca5a5');
             this.units.splice(ui, 1);
@@ -3280,10 +3656,10 @@ export class GameEngine {
               x: u.x,
               y: u.y,
               radius: 0.15,
-              maxRadius: 1.6,
+              maxRadius: 1.7,
               color: dDef.accentHex,
-              life: 0.3,
-              maxLife: 0.3,
+              life: 0.32,
+              maxLife: 0.32,
             });
             this.units.splice(ui, 1);
           }
@@ -3308,19 +3684,22 @@ export class GameEngine {
           endX: atk.targetX + 0.5,
           endY: atk.targetY + 0.5,
           color: dDef.id === 'artillery' ? '#f97316' : fid === 1 ? '#feae34' : '#fb923c',
-          life: 0.24,
-          maxLife: 0.24,
+          life: 0.3,
+          maxLife: 0.3,
+          kind: dDef.id === 'artillery' ? 'artillery' : 'flak',
         });
         this.addFloatingText(atk.targetX + 0.5, atk.targetY - 0.25, `-${dmg} توپخانه`, dDef.accentHex);
-        this.spawnParticle(
-          atk.targetX + 0.5,
-          atk.targetY + 0.5,
-          (Math.random() - 0.5) * 2.0,
-          (Math.random() - 0.5) * 2.0,
-          dDef.accentHex,
-          0.2,
-          0.32
-        );
+        for (let k = 0; k < 5; k++) {
+          this.spawnParticle(
+            atk.targetX + 0.5,
+            atk.targetY + 0.5,
+            (Math.random() - 0.5) * 2.4,
+            (Math.random() - 0.5) * 2.4,
+            k % 2 === 0 ? dDef.accentHex : '#334155',
+            0.22,
+            0.38
+          );
+        }
         fired = true;
         break;
       }
@@ -3340,10 +3719,25 @@ export class GameEngine {
           endX: wt.x + 0.5,
           endY: wt.y + 0.5,
           color: '#f97316',
-          life: 0.26,
-          maxLife: 0.26,
+          life: 0.32,
+          maxLife: 0.32,
+          kind: 'artillery',
         });
-        this.spawnParticle(wt.x + 0.5, wt.y + 0.5, (Math.random() - 0.5) * 2.4, -0.5, '#f97316', 0.2, 0.34);
+        for (let k = 0; k < 5; k++) {
+          this.spawnParticle(wt.x + 0.5, wt.y + 0.5, (Math.random() - 0.5) * 2.8, -0.7, k % 2 === 0 ? '#f97316' : '#94a3b8', 0.22, 0.38);
+        }
+        if (broke) {
+          this.trauma = Math.min(1, this.trauma + 0.28);
+          this.shockwaves.push({
+            x: wt.x + 0.5,
+            y: wt.y + 0.5,
+            radius: 0.15,
+            maxRadius: 2.0,
+            color: '#f97316',
+            life: 0.36,
+            maxLife: 0.36,
+          });
+        }
         if (!this.demoMode) {
           this.addFloatingText(wt.x + 0.5, wt.y - 0.15, broke ? 'دیوار با هویتزر فروریخت!' : `-${dDef.wallDamage} دیوار`, '#fb923c');
         }

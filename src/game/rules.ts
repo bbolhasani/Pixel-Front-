@@ -683,3 +683,102 @@ export function evaluateMatchOutcome(
   }
   return 'ongoing';
 }
+
+/**
+ * Computes effective per-burst AA kill probability (single clean roll, no double-RNG miss bias).
+ */
+export function computeAaInterceptChance(
+  baseChance: number,
+  radarBoost: boolean,
+  weatherMult: number,
+  evasion: number,
+  stealthExposed: boolean
+): number {
+  const effectiveEvasion = stealthExposed ? Math.min(evasion, 0.16) : evasion;
+  const raw = (baseChance + (radarBoost ? 0.22 : 0)) * weatherMult * (1 - effectiveEvasion * 0.65);
+  return Math.max(0.08, Math.min(0.96, raw));
+}
+
+export interface CrashGroundReport {
+  destroyedBuildings: number;
+  breachedWalls: number;
+  troopsLost: number;
+  hitWater: boolean;
+}
+
+/**
+ * Applies flaming aircraft wreckage destruction to tiles, garrisons, walls, and non-HQ buildings.
+ */
+export function applyAircraftCrashToTiles(
+  tiles: Tile[],
+  factions: Record<FactionId, FactionState>,
+  cx: number,
+  cy: number,
+  radius: number,
+  isBomber: boolean,
+  damage: number
+): CrashGroundReport {
+  const tx = Math.max(0, Math.min(MAP_WIDTH - 1, Math.floor(cx)));
+  const ty = Math.max(0, Math.min(MAP_HEIGHT - 1, Math.floor(cy)));
+  const centerTile = tiles[tileIndex(tx, ty)];
+  if (!centerTile || centerTile.terrain === 'water') {
+    return { destroyedBuildings: 0, breachedWalls: 0, troopsLost: 0, hitWater: true };
+  }
+
+  let destroyedBuildings = 0;
+  let breachedWalls = 0;
+  let troopsLost = 0;
+  const intR = Math.ceil(radius);
+  const craterDur = isBomber ? 28 : 18;
+  const fireDur = isBomber ? 8.5 : 5.5;
+
+  for (let dy = -intR; dy <= intR; dy++) {
+    for (let dx = -intR; dx <= intR; dx++) {
+      const dist = Math.hypot(dx, dy);
+      if (dist > radius + 0.2) continue;
+      const nx = tx + dx;
+      const ny = ty + dy;
+      if (!inBounds(nx, ny)) continue;
+      const t = tiles[tileIndex(nx, ny)];
+      if (t.terrain === 'water') continue;
+
+      const falloff = Math.max(0.28, 1 - dist / (radius + 0.8));
+      t.craterTimer = Math.max(t.craterTimer, craterDur * falloff);
+      t.fireTimer = Math.max(t.fireTimer, fireDur * falloff);
+      t.captureFlash = Math.max(t.captureFlash, 0.75 * falloff);
+
+      // Shatter border walls under the wreckage
+      if (t.hasWall && t.wallHp > 0) {
+        const wDmg = Math.round((isBomber ? 72 : 48) * falloff);
+        if (damageWall(t, wDmg)) breachedWalls++;
+      }
+
+      // Direct crash (and heavy bomber inner ring) destroys non-HQ buildings!
+      if (t.building && t.building !== 'hq') {
+        const destroyRange = isBomber ? 1.05 : 0.65;
+        if (dist <= destroyRange) {
+          t.building = null;
+          t.defenseType = undefined;
+          t.empTimer = 0;
+          destroyedBuildings++;
+        }
+      }
+
+      // Drain garrison troops & owner faction troops
+      const tileTroopDmg = Math.round(damage * falloff * 0.65);
+      if (t.garrisonTroops > 0) {
+        const lostG = Math.min(t.garrisonTroops, tileTroopDmg);
+        t.garrisonTroops -= lostG;
+        troopsLost += lostG;
+      }
+      if (t.owner !== 0 && factions[t.owner]) {
+        const fLoss = Math.round(damage * falloff * 0.35);
+        const actual = Math.min(factions[t.owner].troops, fLoss);
+        factions[t.owner].troops -= actual;
+        troopsLost += actual;
+      }
+    }
+  }
+
+  return { destroyedBuildings, breachedWalls, troopsLost, hitWater: false };
+}

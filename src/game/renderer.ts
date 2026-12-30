@@ -594,10 +594,26 @@ export class GameRenderer {
           }
         }
 
-        // Scorched missile crater
+        // Scorched blast crater with charred rim & glowing cooling embers
         if (t.craterTimer > 0) {
-          ctx.fillStyle = `rgba(38, 22, 29, ${Math.min(0.68, t.craterTimer * 0.06)})`;
-          ctx.fillRect(px + 1, py + 1, ts - 2, ts - 2);
+          const alpha = Math.min(0.82, 0.25 + t.craterTimer * 0.038);
+          const cx = px + ts * 0.5;
+          const cy = py + ts * 0.5;
+          ctx.fillStyle = `rgba(28, 16, 22, ${alpha})`;
+          ctx.beginPath();
+          ctx.arc(cx, cy, ts * 0.46, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.fillStyle = `rgba(60, 42, 46, ${alpha * 0.85})`;
+          ctx.beginPath();
+          ctx.arc(cx, cy, ts * 0.28, 0, Math.PI * 2);
+          ctx.fill();
+          // Cooling glowing ember speckles on fresh craters
+          if (t.craterTimer > 9 && ts >= 10) {
+            const ep = 0.45 + 0.35 * Math.sin(this.animTime * 9 + x * 4 + y * 7);
+            ctx.fillStyle = `rgba(249, 115, 22, ${ep * 0.75})`;
+            ctx.fillRect(Math.round(cx - ts * 0.14), Math.round(cy - 1), Math.max(2, Math.round(ts * 0.12)), 2);
+            ctx.fillRect(Math.round(cx + ts * 0.05), Math.round(cy + ts * 0.08), Math.max(1, Math.round(ts * 0.09)), 2);
+          }
         }
 
         // Burning napalm flames overlay
@@ -1521,16 +1537,166 @@ export class GameRenderer {
       ctx.restore();
     }
 
-    // Pass 5.8: AA Flak Tracer beams firing from Defense Posts!
-    for (const ft of this.engine.flakTracers) {
+    // Pass 5.6: Persistent Smoldering Ground Aircraft Wrecks
+    for (const gw of this.engine.groundWrecks) {
+      const fade = Math.min(1, gw.life / 3.0);
+      const gx = gw.x * ts;
+      const gy = gw.y * ts;
       ctx.save();
-      ctx.globalAlpha = Math.max(0, ft.life / ft.maxLife);
-      ctx.strokeStyle = ft.color;
-      ctx.lineWidth = 2.5;
+      ctx.globalAlpha = fade;
+      // Charred scorch smudge underneath wreckage
+      ctx.fillStyle = 'rgba(15, 23, 42, 0.72)';
       ctx.beginPath();
-      ctx.moveTo(ft.startX * ts, ft.startY * ts);
-      ctx.lineTo(ft.endX * ts, ft.endY * ts);
+      ctx.ellipse(gx, gy, ts * 0.9 * gw.scale, ts * 0.56 * gw.scale, 0, 0, Math.PI * 2);
+      ctx.fill();
+      // Charred crashed fuselage sprite
+      ctx.save();
+      ctx.translate(gx, gy);
+      ctx.rotate(gw.rot);
+      const wSize = ts * 1.45 * gw.scale;
+      ctx.filter = 'brightness(0.32) saturate(0.25) contrast(1.25)';
+      if (atlas) {
+        const spr = gw.aircraftKind === 'helicopter' ? atlas.units[gw.owner].helicopter : atlas.units[gw.owner].jet;
+        ctx.drawImage(spr, -wSize / 2, -wSize / 2, wSize, wSize);
+      } else {
+        ctx.fillStyle = '#334155';
+        ctx.fillRect(-wSize * 0.4, -wSize * 0.18, wSize * 0.8, wSize * 0.36);
+      }
+      ctx.filter = 'none';
+      ctx.restore();
+      // Flickering fire core inside the crashed fuselage
+      if (gw.life > 1.5) {
+        const fl = 0.65 + 0.35 * Math.sin(this.animTime * 18 + gw.id * 2.3);
+        ctx.fillStyle = `rgba(249, 115, 22, ${0.85 * fl})`;
+        ctx.beginPath();
+        ctx.arc(gx + Math.sin(gw.id) * 2, gy - 1, Math.max(2.5, ts * 0.24 * fl), 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = `rgba(254, 240, 138, ${0.9 * fl})`;
+        ctx.beginPath();
+        ctx.arc(gx + Math.sin(gw.id) * 2, gy - 1, Math.max(1.4, ts * 0.12 * fl), 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.restore();
+    }
+
+    // Pass 5.8: Rich AA Flak Airbursts, Artillery Arcs, SAM Lock Beams & Fighter Cannon Bolts!
+    for (const ft of this.engine.flakTracers) {
+      const ratio = Math.max(0, ft.life / ft.maxLife);
+      const sx = ft.startX * ts;
+      const sy = ft.startY * ts;
+      const ex = ft.endX * ts;
+      const ey = ft.endY * ts;
+      ctx.save();
+      ctx.globalAlpha = ratio;
+      if (ft.kind === 'artillery') {
+        // Thick glowing parabolic artillery shell arc
+        const mx = (sx + ex) * 0.5;
+        const my = (sy + ey) * 0.5 - Math.min(ts * 4.5, Math.hypot(ex - sx, ey - sy) * 0.28);
+        ctx.strokeStyle = 'rgba(249, 115, 22, 0.38)';
+        ctx.lineWidth = Math.max(3, ts * 0.22);
+        ctx.beginPath();
+        ctx.moveTo(sx, sy);
+        ctx.quadraticCurveTo(mx, my, ex, ey);
+        ctx.stroke();
+        ctx.strokeStyle = '#fef08a';
+        ctx.lineWidth = Math.max(1.5, ts * 0.1);
+        ctx.setLineDash([8, 6]);
+        ctx.beginPath();
+        ctx.moveTo(sx, sy);
+        ctx.quadraticCurveTo(mx, my, ex, ey);
+        ctx.stroke();
+        ctx.setLineDash([]);
+        // Turret muzzle flash
+        if (ratio > 0.55) {
+          ctx.fillStyle = '#fef08a';
+          ctx.beginPath();
+          ctx.arc(sx, sy, Math.max(3, ts * 0.32 * ratio), 0, Math.PI * 2);
+          ctx.fill();
+        }
+      } else if (ft.kind === 'fighter') {
+        // Crisp twin cyan autocannon tracer bolts
+        const ang = Math.atan2(ey - sy, ex - sx);
+        const ox = -Math.sin(ang) * Math.max(2, ts * 0.14);
+        const oy = Math.cos(ang) * Math.max(2, ts * 0.14);
+        ctx.strokeStyle = ft.color;
+        ctx.lineWidth = 2.2;
+        ctx.beginPath();
+        ctx.moveTo(sx + ox, sy + oy);
+        ctx.lineTo(ex + ox, ey + oy);
+        ctx.moveTo(sx - ox, sy - oy);
+        ctx.lineTo(ex - ox, ey - oy);
+        ctx.stroke();
+      } else if (ft.kind === 'sam') {
+        // Thin crisp cyan radar lock line
+        ctx.strokeStyle = 'rgba(56, 189, 248, 0.52)';
+        ctx.lineWidth = 1.5;
+        ctx.setLineDash([4, 4]);
+        ctx.beginPath();
+        ctx.moveTo(sx, sy);
+        ctx.lineTo(ex, ey);
+        ctx.stroke();
+        ctx.setLineDash([]);
+      } else {
+        // Flak tracer + bright muzzle star + dark airburst smoke puff!
+        ctx.strokeStyle = ft.color;
+        ctx.lineWidth = 2.4;
+        ctx.setLineDash([6, 4]);
+        ctx.beginPath();
+        ctx.moveTo(sx, sy);
+        ctx.lineTo(ex, ey);
+        ctx.stroke();
+        ctx.setLineDash([]);
+        if (ratio > 0.5) {
+          ctx.fillStyle = '#fef08a';
+          ctx.beginPath();
+          ctx.arc(sx, sy, Math.max(2.5, ts * 0.25 * ratio), 0, Math.PI * 2);
+          ctx.fill();
+        }
+        // Dark flak airburst cloud + orange core at detonation end
+        const pr = Math.max(4, ts * (0.42 + (1 - ratio) * 0.28));
+        ctx.fillStyle = `rgba(30, 41, 59, ${0.72 * ratio})`;
+        ctx.beginPath();
+        ctx.arc(ex, ey, pr, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = `rgba(251, 146, 60, ${0.9 * ratio})`;
+        ctx.beginPath();
+        ctx.arc(ex, ey, pr * 0.5, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.restore();
+    }
+
+    // Pass 5.9: Curving SAM Homing Interceptor Missiles
+    for (const s of this.engine.samInterceptors) {
+      const u = Math.min(1, s.progress);
+      const uPrev = Math.max(0, u - 0.14);
+      const mx = s.startX + (s.targetX - s.startX) * u;
+      const my = s.startY + (s.targetY - s.startY) * u - Math.sin(u * Math.PI) * 1.15;
+      const px = s.startX + (s.targetX - s.startX) * uPrev;
+      const py = s.startY + (s.targetY - s.startY) * uPrev - Math.sin(uPrev * Math.PI) * 1.15;
+      const ang = Math.atan2(my - py, mx - px);
+
+      ctx.save();
+      ctx.strokeStyle = 'rgba(226, 232, 240, 0.78)';
+      ctx.lineWidth = Math.max(2, ts * 0.12);
+      ctx.beginPath();
+      ctx.moveTo(px * ts, py * ts);
+      ctx.lineTo(mx * ts, my * ts);
       ctx.stroke();
+
+      ctx.translate(mx * ts, my * ts);
+      ctx.rotate(ang);
+      ctx.fillStyle = '#0f172a';
+      ctx.fillRect(-ts * 0.35, -ts * 0.12, ts * 0.72, ts * 0.24);
+      ctx.fillStyle = '#f8fafc';
+      ctx.fillRect(-ts * 0.3, -ts * 0.08, ts * 0.55, ts * 0.16);
+      ctx.fillStyle = s.color;
+      ctx.fillRect(ts * 0.15, -ts * 0.08, ts * 0.2, ts * 0.16);
+      // Glowing booster flame
+      ctx.fillStyle = '#fde047';
+      ctx.beginPath();
+      ctx.arc(-ts * 0.35, 0, Math.max(2, ts * 0.12), 0, Math.PI * 2);
+      ctx.fill();
       ctx.restore();
     }
 
@@ -1639,6 +1805,57 @@ export class GameRenderer {
         ctx.fill();
         ctx.stroke();
       }
+      ctx.restore();
+    }
+
+    // Pass 6.2: Spiraling Flaming Falling Aircraft Wreckage (shadow converges as altitude drops!)
+    for (const w of this.engine.fallingWrecks) {
+      const wx = w.x * ts;
+      const wy = w.y * ts;
+      const altPx = w.altitude * ts * 1.15;
+      const impactRatio = Math.max(0, Math.min(1, 1 - w.altitude / 1.38));
+
+      // Ground impact warning ring growing sharper just before crash!
+      ctx.save();
+      ctx.strokeStyle = `rgba(239, 68, 68, ${0.28 + impactRatio * 0.6})`;
+      ctx.lineWidth = 1.8;
+      ctx.setLineDash([4, 3]);
+      ctx.beginPath();
+      ctx.arc(wx, wy, w.blastRadius * ts * (0.45 + impactRatio * 0.45), 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      // Converging dark ground shadow
+      ctx.fillStyle = `rgba(0, 0, 0, ${0.28 + impactRatio * 0.28})`;
+      ctx.beginPath();
+      ctx.ellipse(wx, wy, ts * (0.55 + impactRatio * 0.35), ts * (0.28 + impactRatio * 0.2), 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Spinning flaming fuselage diving downward
+      ctx.translate(wx, wy - altPx);
+      ctx.rotate(w.rot);
+      const wScale = 0.72 + (w.altitude / 1.38) * 0.52;
+      const jSize = ts * (w.isBomber ? 2.1 : 1.75) * wScale;
+      // Blazing fireball halo behind the falling hull
+      const fl = 0.8 + 0.3 * Math.sin(this.animTime * 28 + w.id);
+      ctx.fillStyle = 'rgba(249, 115, 22, 0.85)';
+      ctx.beginPath();
+      ctx.arc(-jSize * 0.12, 0, jSize * 0.36 * fl, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = 'rgba(254, 240, 138, 0.9)';
+      ctx.beginPath();
+      ctx.arc(-jSize * 0.12, 0, jSize * 0.2 * fl, 0, Math.PI * 2);
+      ctx.fill();
+      // Slightly charred spinning sprite
+      ctx.filter = 'brightness(0.75) contrast(1.25)';
+      if (atlas) {
+        const spr = w.aircraftKind === 'helicopter' ? atlas.units[w.owner].helicopter : atlas.units[w.owner].jet;
+        ctx.drawImage(spr, -jSize / 2, -jSize / 2, jSize, jSize);
+      } else {
+        ctx.fillStyle = FACTIONS[w.owner].borderHex;
+        ctx.fillRect(-jSize * 0.35, -jSize * 0.2, jSize * 0.7, jSize * 0.4);
+      }
+      ctx.filter = 'none';
       ctx.restore();
     }
 

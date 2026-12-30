@@ -1128,3 +1128,54 @@ test('all four aircraft types launch, loiter, intercept bombers, strafe walls, a
   assert.ok(enemyTile.wallHp <= 20, 'Stealth precision mini-bomb must heavily damage target wall');
   assert.ok(enemyTile.garrisonTroops <= 20, 'Stealth precision mini-bomb must halve target garrison');
 });
+
+test('AA interception probability is lethal and falling aircraft wreckage damages tiles, walls, and buildings', async () => {
+  const { computeAaInterceptChance, applyAircraftCrashToTiles } = await import('./rules');
+  const { DEFENSES } = await import('./types');
+  const { GameEngine } = await import('./engine');
+
+  // Single-roll AA probability checks
+  const flakVsTransport = computeAaInterceptChance(DEFENSES.flak.aaChance, false, 1.0, 0, false);
+  const samVsStealthUnspotted = computeAaInterceptChance(DEFENSES.sam.aaChance, false, 1.0, 0.48, false);
+  const samVsStealthWithRadar = computeAaInterceptChance(DEFENSES.sam.aaChance, true, 1.0, 0.48, true);
+  assert.ok(flakVsTransport >= 0.45, 'Flak must reliably threaten incoming transports');
+  assert.ok(samVsStealthWithRadar > samVsStealthUnspotted, 'Radar exposure must sharply raise SAM hit probability vs stealth');
+  assert.ok(samVsStealthWithRadar >= 0.8, 'Radar-assisted SAM must dominate spotted stealth aircraft');
+
+  // Wreckage ground destruction check (destroys non-HQ building, damages walls & troops, leaves crater + fire)
+  const eng = new GameEngine();
+  eng.startGame('river', 'normal', 'iron');
+  const target = eng.tiles.find((t) => t.owner === 2 && t.terrain === 'grass' && t.building === null)!;
+  target.building = 'factory';
+  target.garrisonTroops = 50;
+  target.hasWall = true;
+  target.wallHp = 60;
+  eng.factions[2].troops = 200;
+
+  const report = applyAircraftCrashToTiles(eng.tiles, eng.factions, target.x + 0.5, target.y + 0.5, 2.2, true, 46);
+  assert.equal(report.hitWater, false);
+  assert.ok(report.destroyedBuildings >= 1, 'Bomber wreckage must destroy non-HQ building on direct crash');
+  assert.equal(target.building, null);
+  assert.ok(target.craterTimer >= 20, 'Crash must scorch a blast crater');
+  assert.ok(target.fireTimer >= 5, 'Crash must ignite wreckage fire');
+  assert.ok(target.garrisonTroops < 50, 'Crash must kill garrison troops');
+  assert.ok(eng.factions[2].troops < 200, 'Crash must reduce owner troops');
+  assert.ok(report.breachedWalls >= 1 || target.wallHp < 60, 'Crash must damage/breach border wall');
+
+  // HQ must remain standing even under a direct plane crash
+  const hq = eng.tiles.find((t) => t.owner === 2 && t.building === 'hq')!;
+  applyAircraftCrashToTiles(eng.tiles, eng.factions, hq.x + 0.5, hq.y + 0.5, 2.2, true, 46);
+  assert.equal(hq.building, 'hq', 'HQ building must not be deleted by a single plane crash');
+
+  // End-to-end falling wreck -> ground impact leaves smoldering groundWreck
+  const land = eng.tiles.find((t) => t.owner === 2 && t.terrain === 'grass' && t.building === null)!;
+  eng.fallingWrecks = [];
+  eng.groundWrecks = [];
+  eng.spawnFallingWreck(2, 'jet', land.x + 0.5, land.y + 0.5, 0, 0, true, 'تست');
+  assert.equal(eng.fallingWrecks.length, 1);
+  for (let i = 0; i < 40; i++) eng.step(0.05);
+  assert.equal(eng.fallingWrecks.length, 0, 'Falling wreck must finish diving into ground');
+  assert.ok(eng.groundWrecks.length >= 1, 'Impacted aircraft must leave a smoldering ground wreck');
+  assert.ok(land.craterTimer > 0, 'Impacted aircraft must leave a crater on impact tile');
+});
+
