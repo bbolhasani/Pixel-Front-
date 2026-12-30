@@ -38,6 +38,35 @@ export function sanitizeRoomText(raw: unknown, maxLen: number, fallback = ''): s
   return cleaned || fallback;
 }
 
+export type P2pErrorAction = 'retry-id' | 'reconnect' | 'fatal';
+
+const TRANSIENT_P2P_ERRORS = new Set([
+  'network',
+  'socket-error',
+  'socket-closed',
+  'server-error',
+  'disconnected',
+]);
+
+/**
+ * Classifies PeerJS errors so transient signaling drops after a room is created
+ * trigger silent background reconnection instead of flashing a fatal error banner.
+ */
+export function classifyP2pError(
+  errorType: string,
+  isEstablished: boolean,
+  attempt: number
+): P2pErrorAction {
+  if (!isEstablished) {
+    if (errorType === 'unavailable-id' && attempt < 4) return 'retry-id';
+    return 'fatal';
+  }
+  if (TRANSIENT_P2P_ERRORS.has(errorType) || errorType === 'unavailable-id') {
+    return 'reconnect';
+  }
+  return 'fatal';
+}
+
 /**
  * Authoritatively validates and applies a single gameplay action for `fid`
  * on the authoritative GameEngine (used by both the Express WebSocket server

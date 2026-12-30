@@ -1,5 +1,5 @@
 import Peer, { DataConnection } from 'peerjs';
-import { applyAuthoritativeAction, sanitizeRoomText } from './actionValidator';
+import { applyAuthoritativeAction, classifyP2pError, sanitizeRoomText } from './actionValidator';
 import { GameEngine } from './engine';
 import {
   ChatMessage,
@@ -60,10 +60,12 @@ const VALID_HEROES = new Set<HeroId>(Object.keys(HEROES) as HeroId[]);
 
 const PEER_OPTIONS = {
   debug: 0,
+  pingInterval: 5000,
   config: {
     iceServers: [
       { urls: 'stun:stun.l.google.com:19302' },
-      { urls: 'stun:global.stun.twilio.com:3478' },
+      { urls: 'stun:stun1.l.google.com:19302' },
+      { urls: 'stun:stun.cloudflare.com:3478' },
     ],
   },
 };
@@ -107,6 +109,9 @@ export class MultiplayerClient {
   private handlers: MultiplayerHandlers;
   private reconnectTimer: number | null = null;
   private reconnectDelay = 1200;
+  private p2pReconnectTimer: number | null = null;
+  private p2pReconnectAttempts = 0;
+  private visibilityListener: (() => void) | null = null;
   private shouldReconnect = false;
   private detectedTransport: 'ws' | 'p2p' | null = null;
 
@@ -303,7 +308,62 @@ export class MultiplayerClient {
   // =========================================================================
   // PeerJS WebRTC P2P Transport (GitHub Pages, static hosts, file:// fallback)
   // =========================================================================
+  private clearP2pReconnectTimer() {
+    if (this.p2pReconnectTimer !== null) {
+      window.clearTimeout(this.p2pReconnectTimer);
+      this.p2pReconnectTimer = null;
+    }
+  }
+
+  private scheduleP2pReconnect(peer: Peer, immediate = false) {
+    if (this.peer !== peer || peer.destroyed || !this.shouldReconnect) return;
+    if (this.p2pReconnectTimer !== null && !immediate) return;
+    if (this.p2pReconnectAttempts >= 6) {
+      this.connected = false;
+      this.handlers.onStatus?.(false);
+      this.handlers.onError?.('ارتباط با سرور سیگنالینگ قطع شد. برای پذیرش دوستان دوباره تلاش کنید.');
+      return;
+    }
+    this.clearP2pReconnectTimer();
+    const delay = immediate ? 150 : Math.min(12_000, 1500 * Math.pow(1.8, this.p2pReconnectAttempts));
+    this.p2pReconnectAttempts++;
+    this.p2pReconnectTimer = window.setTimeout(() => {
+      this.p2pReconnectTimer = null;
+      if (this.peer !== peer || peer.destroyed || !this.shouldReconnect) return;
+      if (peer.disconnected) {
+        try {
+          peer.reconnect();
+        } catch {
+          this.scheduleP2pReconnect(peer);
+        }
+      }
+    }, delay);
+  }
+
+  private attachVisibilityReconnect(peer: Peer) {
+    this.detachVisibilityReconnect();
+    if (typeof document === 'undefined') return;
+    const onVisible = () => {
+      if (document.visibilityState === 'visible' && this.peer === peer && !peer.destroyed && peer.disconnected) {
+        this.p2pReconnectAttempts = 0;
+        this.scheduleP2pReconnect(peer, true);
+      }
+    };
+    this.visibilityListener = onVisible;
+    document.addEventListener('visibilitychange', onVisible);
+  }
+
+  private detachVisibilityReconnect() {
+    if (this.visibilityListener && typeof document !== 'undefined') {
+      document.removeEventListener('visibilitychange', this.visibilityListener);
+      this.visibilityListener = null;
+    }
+  }
+
   private cleanupP2p() {
+    this.clearP2pReconnectTimer();
+    this.detachVisibilityReconnect();
+    this.p2pReconnectAttempts = 0;
     if (this.p2pTickTimer !== null) {
       window.clearInterval(this.p2pTickTimer);
       this.p2pTickTimer = null;
@@ -677,8 +737,18 @@ export class MultiplayerClient {
         }
       }, 12_000);
 
+      this.attachVisibilityReconnect(peer);
+
       peer.on('open', () => {
-        if (settled) return;
+        this.p2pReconnectAttempts = 0;
+        this.clearP2pReconnectTimer();
+        this.connected = true;
+        this.handlers.onStatus?.(true);
+        if (settled) {
+          // Silently reconnected to signaling after transient drop or tab switch
+          this.handlers.onError?.('');
+          return;
+        }
         settled = true;
         window.clearTimeout(timeout);
         const hostId = makeRandomId();
@@ -703,8 +773,7 @@ export class MultiplayerClient {
         this.activeRoomCode = code;
         this.myPlayerId = hostId;
         this.mySlot = 1;
-        this.connected = true;
-        this.handlers.onStatus?.(true);
+        this.handlers.onError?.('');
         this.p2pBroadcastLobby();
         this.p2pPushSystemChat(`${safeName} اتاق ${code} را ساخت.`);
         resolve();
@@ -725,21 +794,24 @@ export class MultiplayerClient {
       });
 
       peer.on('disconnected', () => {
-        if (this.peer === peer) {
-          try {
-            peer.reconnect();
-          } catch {
-            // ignore
-          }
+        if (this.peer === peer && this.shouldReconnect) {
+          this.connected = false;
+          this.handlers.onStatus?.(false);
+          this.scheduleP2pReconnect(peer);
         }
       });
 
       peer.on('error', (err) => {
         const type = (err as { type?: string } | null)?.type || '';
-        if (!settled && type === 'unavailable-id' && attempt < 4) {
+        const action = classifyP2pError(type, settled, attempt);
+        if (action === 'retry-id') {
           settled = true;
           window.clearTimeout(timeout);
           this.createP2pRoom(name, heroId, mapId, difficulty, attempt + 1).then(resolve, reject);
+          return;
+        }
+        if (action === 'reconnect') {
+          this.scheduleP2pReconnect(peer);
           return;
         }
         if (!settled) {
@@ -784,6 +856,7 @@ export class MultiplayerClient {
       }, 12_000);
 
       peer.on('open', () => {
+        if (this.hostConn) return; // signaling reconnected; direct DataChannel is already active
         const conn = peer.connect(`${P2P_PREFIX}${cleanCode}`, { reliable: true });
         this.hostConn = conn;
 
@@ -794,6 +867,7 @@ export class MultiplayerClient {
           this.connected = true;
           this.activeRoomCode = cleanCode;
           this.handlers.onStatus?.(true);
+          this.handlers.onError?.('');
           conn.send({
             type: 'room:join',
             code: cleanCode,
@@ -829,7 +903,21 @@ export class MultiplayerClient {
         });
       });
 
+      peer.on('disconnected', () => {
+        // Once the direct WebRTC DataChannel to the host is open, ignore signaling drops
+        if (this.hostConn?.open) return;
+        if (this.peer === peer && this.shouldReconnect && settled) {
+          this.scheduleP2pReconnect(peer);
+        }
+      });
+
       peer.on('error', (err) => {
+        const type = (err as { type?: string } | null)?.type || '';
+        const action = classifyP2pError(type, settled || Boolean(this.hostConn?.open), 0);
+        if (action === 'reconnect') {
+          // Keep direct P2P game alive silently while signaling recovers
+          return;
+        }
         if (!settled) {
           settled = true;
           window.clearTimeout(timeout);

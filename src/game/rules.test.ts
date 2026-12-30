@@ -1282,3 +1282,22 @@ test('shared authoritative action validator rejects invalid payloads and clamps 
   assert.deepEqual(wallRes, { type: 'wall', tx: ownTile.x, ty: ownTile.y });
   assert.equal(ownTile.hasWall, true);
 });
+
+test('classifyP2pError silently reconnects on transient signaling drops after room creation', async () => {
+  const { classifyP2pError } = await import('./actionValidator');
+
+  // Before room creation
+  assert.equal(classifyP2pError('unavailable-id', false, 0), 'retry-id');
+  assert.equal(classifyP2pError('unavailable-id', false, 4), 'fatal');
+  assert.equal(classifyP2pError('network', false, 0), 'fatal');
+  assert.equal(classifyP2pError('peer-unavailable', false, 0), 'fatal');
+  assert.equal(classifyP2pError('webrtc', false, 0), 'fatal');
+
+  // After room creation (BP26 lobby already open!)
+  assert.equal(classifyP2pError('network', true, 0), 'reconnect');
+  assert.equal(classifyP2pError('socket-error', true, 0), 'reconnect');
+  assert.equal(classifyP2pError('socket-closed', true, 0), 'reconnect');
+  assert.equal(classifyP2pError('server-error', true, 0), 'reconnect');
+  assert.equal(classifyP2pError('unavailable-id', true, 0), 'reconnect');
+  assert.equal(classifyP2pError('webrtc', true, 0), 'fatal');
+});

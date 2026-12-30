@@ -237,7 +237,7 @@ export default function App() {
         if (!msg.isSystem) sound.playPing();
       },
       onError: (message) => {
-        setMpError(message);
+        setMpError(message || null);
       },
     });
     mpRef.current = mp;
