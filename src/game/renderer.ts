@@ -541,13 +541,16 @@ export class GameRenderer {
         if (t.bridge) {
           const bU = y > 0 && (tiles[tileIndex(x, y - 1)].road || tiles[tileIndex(x, y - 1)].bridge);
           const bD = y < MAP_HEIGHT - 1 && (tiles[tileIndex(x, y + 1)].road || tiles[tileIndex(x, y + 1)].bridge);
-          if (bU || bD) {
+          const bL = x > 0 && (tiles[tileIndex(x - 1, y)].road || tiles[tileIndex(x - 1, y)].bridge);
+          const bR = x < MAP_WIDTH - 1 && (tiles[tileIndex(x + 1, y)].road || tiles[tileIndex(x + 1, y)].bridge);
+          const isVertical = (bU || bD) && !(bL && bR);
+          if (isVertical) {
             if (atlas) ctx.drawImage(atlas.bridgeV, px, py, ts, ts);
             else {
               ctx.fillStyle = '#92714d';
               ctx.fillRect(px + 2, py, ts - 4, ts);
             }
-            // Bridge stone pilings & center lane dash
+            // Side pilings & vertical center lane dash
             if (ts >= 12) {
               ctx.fillStyle = '#334155';
               ctx.fillRect(px + 1, py + Math.round(ts * 0.44), 2, Math.round(ts * 0.18));
@@ -556,23 +559,24 @@ export class GameRenderer {
               ctx.fillRect(px + Math.round(ts * 0.48), py + Math.round(ts * 0.22), Math.max(1, Math.round(ts * 0.08)), Math.round(ts * 0.52));
             }
           } else {
-            // Crisp horizontal road bridge with steel/stone guardrails & stone piers dropping into water
-            ctx.fillStyle = '#334155';
-            ctx.fillRect(px + Math.round(ts * 0.2), py + Math.round(ts * 0.85), Math.max(2, Math.round(ts * 0.16)), Math.max(2, Math.round(ts * 0.18)));
-            ctx.fillRect(px + Math.round(ts * 0.65), py + Math.round(ts * 0.85), Math.max(2, Math.round(ts * 0.16)), Math.max(2, Math.round(ts * 0.18)));
-            ctx.fillStyle = '#475569';
-            ctx.fillRect(px, py + Math.round(ts * 0.12), ts, Math.round(ts * 0.76));
-            ctx.fillStyle = '#cbd5e1';
-            ctx.fillRect(px, py + Math.round(ts * 0.1), ts, Math.max(2, Math.round(ts * 0.1)));
-            ctx.fillRect(px, py + Math.round(ts * 0.8), ts, Math.max(2, Math.round(ts * 0.1)));
-            ctx.fillStyle = '#e2e8f0';
-            ctx.fillRect(px + Math.round(ts * 0.25), py + Math.round(ts * 0.48), Math.round(ts * 0.5), Math.max(1, Math.round(ts * 0.08)));
+            if (atlas) ctx.drawImage(atlas.bridgeH, px, py, ts, ts);
+            else {
+              ctx.fillStyle = '#475569';
+              ctx.fillRect(px, py + Math.round(ts * 0.12), ts, Math.round(ts * 0.76));
+            }
+            if (ts >= 12) {
+              ctx.fillStyle = '#334155';
+              ctx.fillRect(px + Math.round(ts * 0.44), py + 1, Math.round(ts * 0.18), 2);
+              ctx.fillRect(px + Math.round(ts * 0.44), py + ts - 3, Math.round(ts * 0.18), 2);
+              ctx.fillStyle = '#e2e8f0';
+              ctx.fillRect(px + Math.round(ts * 0.24), py + Math.round(ts * 0.48), Math.round(ts * 0.52), Math.max(1, Math.round(ts * 0.08)));
+            }
           }
         } else if (t.road && atlas) {
-          const rL = x > 0 && tiles[tileIndex(x - 1, y)].road;
-          const rR = x < MAP_WIDTH - 1 && tiles[tileIndex(x + 1, y)].road;
-          const rU = y > 0 && tiles[tileIndex(x, y - 1)].road;
-          const rD = y < MAP_HEIGHT - 1 && tiles[tileIndex(x, y + 1)].road;
+          const rL = x > 0 && (tiles[tileIndex(x - 1, y)].road || tiles[tileIndex(x - 1, y)].bridge);
+          const rR = x < MAP_WIDTH - 1 && (tiles[tileIndex(x + 1, y)].road || tiles[tileIndex(x + 1, y)].bridge);
+          const rU = y > 0 && (tiles[tileIndex(x, y - 1)].road || tiles[tileIndex(x, y - 1)].bridge);
+          const rD = y < MAP_HEIGHT - 1 && (tiles[tileIndex(x, y + 1)].road || tiles[tileIndex(x, y + 1)].bridge);
           if ((rL || rR) && (rU || rD)) {
             ctx.drawImage(atlas.roadCross, px, py, ts, ts);
           } else if (rU || rD) {

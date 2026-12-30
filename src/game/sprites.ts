@@ -56,6 +56,7 @@ export interface SpriteAtlas {
   roadV: HTMLCanvasElement;
   roadCross: HTMLCanvasElement;
   bridgeV: HTMLCanvasElement;
+  bridgeH: HTMLCanvasElement;
   mountain: HTMLCanvasElement;
   jeep: HTMLCanvasElement;
   cranePipe: HTMLCanvasElement;
@@ -619,6 +620,26 @@ export async function loadSpriteAtlas(
       roadH: cropOpaqueTile(img, 2, 6, 2),
       roadV: cropOpaqueTile(img, 0, 8, 2),
       bridgeV: (() => {
+        const road = cropOpaqueTile(img, 0, 8, 2);
+        const out = document.createElement('canvas');
+        out.width = road.width;
+        out.height = road.height;
+        const octx = out.getContext('2d')!;
+        octx.imageSmoothingEnabled = false;
+        octx.drawImage(waterTile, 0, 0, out.width, out.height);
+        const deckX = Math.round(out.width * 0.14);
+        const deckW = Math.round(out.width * 0.72);
+        octx.drawImage(road, 0, 0, road.width, road.height, deckX, 0, deckW, out.height);
+        // Vertical dark outline + steel guardrails along LEFT & RIGHT edges
+        octx.fillStyle = '#3f2631';
+        octx.fillRect(deckX - 2, 0, 3, out.height);
+        octx.fillRect(deckX + deckW - 1, 0, 3, out.height);
+        octx.fillStyle = '#c0cbdc';
+        octx.fillRect(deckX, 0, 2, out.height);
+        octx.fillRect(deckX + deckW - 3, 0, 2, out.height);
+        return out;
+      })(),
+      bridgeH: (() => {
         const road = cropOpaqueTile(img, 2, 6, 2);
         const out = document.createElement('canvas');
         out.width = road.width;
@@ -629,6 +650,7 @@ export async function loadSpriteAtlas(
         const deckY = Math.round(out.height * 0.14);
         const deckH = Math.round(out.height * 0.72);
         octx.drawImage(road, 0, 0, road.width, road.height, 0, deckY, out.width, deckH);
+        // Horizontal dark outline + steel guardrails along TOP & BOTTOM edges
         octx.fillStyle = '#3f2631';
         octx.fillRect(0, deckY - 2, out.width, 3);
         octx.fillRect(0, deckY + deckH - 1, out.width, 3);
