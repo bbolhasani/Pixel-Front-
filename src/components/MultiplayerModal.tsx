@@ -13,6 +13,7 @@ import {
   RoomLobbyState,
 } from '../game/types';
 import { NetworkInfo } from '../game/multiplayer';
+import { extractRoomCode } from '../game/actionValidator';
 import { HeroPortrait } from './HeroPortrait';
 import { PxUsers } from './PixelIcons';
 
@@ -247,12 +248,9 @@ export const MultiplayerModal: React.FC<MultiplayerModalProps> = ({
                   id="mp-room-code"
                   data-testid="mp-code-input"
                   type="text"
-                  maxLength={4}
                   dir="ltr"
                   value={roomCode}
-                  onChange={(e) =>
-                    setRoomCode(e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 4))
-                  }
+                  onChange={(e) => setRoomCode(extractRoomCode(e.target.value))}
                   placeholder="ABCD"
                   className="pixel-inset w-full px-3 py-2 text-center font-num text-2xl font-bold tracking-[0.28em] text-[#feae34] focus:outline-none focus:border-[#feae34]"
                 />

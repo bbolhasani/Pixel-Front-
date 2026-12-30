@@ -1,5 +1,5 @@
 import Peer, { DataConnection } from 'peerjs';
-import { applyAuthoritativeAction, classifyP2pError, sanitizeRoomText } from './actionValidator';
+import { applyAuthoritativeAction, classifyP2pError, extractRoomCode, sanitizeRoomText } from './actionValidator';
 import { GameEngine } from './engine';
 import {
   ChatMessage,
@@ -114,6 +114,7 @@ export class MultiplayerClient {
   private visibilityListener: (() => void) | null = null;
   private shouldReconnect = false;
   private detectedTransport: 'ws' | 'p2p' | null = null;
+  private pendingWsJoin: { code: string; name: string; heroId: HeroId } | null = null;
 
   public activeRoomCode: string | null = null;
   public myPlayerId: string | null = null;
@@ -262,12 +263,14 @@ export class MultiplayerClient {
 
   private handleInboundMessage(data: Record<string, unknown>) {
     if (data.type === 'room:lobby') {
+      this.pendingWsJoin = null;
       const lobby = data.lobby as RoomLobbyState;
       this.activeRoomCode = lobby.code;
       this.myPlayerId = lobby.myId;
       this.mySlot = lobby.mySlot;
       this.handlers.onLobby?.(lobby);
     } else if (data.type === 'game:start') {
+      this.pendingWsJoin = null;
       this.activeRoomCode = String(data.roomCode);
       this.mySlot = data.mySlot as FactionId;
       this.handlers.onGameStart?.(
@@ -288,6 +291,16 @@ export class MultiplayerClient {
     } else if (data.type === 'room:chat') {
       this.handlers.onChat?.(data.message as ChatMessage);
     } else if (data.type === 'error') {
+      if (data.code === 'ROOM_NOT_FOUND' && this.pendingWsJoin) {
+        const fallback = this.pendingWsJoin;
+        this.pendingWsJoin = null;
+        this.handlers.onError?.('');
+        // Automatically look up the room on PeerJS P2P (e.g. room created on GitHub Pages / another host)
+        this.joinP2pRoom(fallback.code, fallback.name, fallback.heroId).catch(() => {
+          // error message already surfaced by joinP2pRoom
+        });
+        return;
+      }
       this.handlers.onError?.(String(data.message || 'خطا در ارتباط'));
     }
   }
@@ -421,13 +434,24 @@ export class MultiplayerClient {
       this.handleInboundMessage(payload as Record<string, unknown>);
       return;
     }
-    if (p.conn && p.conn.open) {
+    const conn = p.conn;
+    if (!conn) return;
+    if (conn.open) {
       try {
-        p.conn.send(payload);
+        conn.send(payload);
       } catch {
         // ignore broken conn
       }
+      return;
     }
+    // Queue reply if host receives room:join slightly before host-side conn.open fires
+    conn.once('open', () => {
+      try {
+        conn.send(payload);
+      } catch {
+        // ignore broken conn
+      }
+    });
   }
 
   private p2pBroadcast(payload: unknown) {
@@ -829,7 +853,7 @@ export class MultiplayerClient {
   }
 
   private async joinP2pRoom(code: string, name: string, heroId: HeroId): Promise<void> {
-    const cleanCode = sanitizeRoomText(code, 4).toUpperCase();
+    const cleanCode = extractRoomCode(code);
     if (!ROOM_CODE_RE.test(cleanCode)) {
       const msg = 'کد اتاق باید ۴ حرف یا عدد باشد.';
       this.handlers.onError?.(msg);
@@ -845,19 +869,26 @@ export class MultiplayerClient {
       const peer = new Peer(PEER_OPTIONS);
       this.peer = peer;
       let settled = false;
+      let connAttempted = false;
       const timeout = window.setTimeout(() => {
         if (!settled) {
           settled = true;
           this.cleanupP2p();
-          const msg = 'اتاق پیدا نشد یا پاسخ نداد. کد اتاق را بررسی کنید.';
+          const msg = connAttempted
+            ? 'اتصال مستقیم به میزبان مسدود شد (محدودیت شبکه/فایروال). بهتر است هر دو با یک لینک مشترک سرور بازی کنید.'
+            : 'اتاق پیدا نشد یا پاسخ نداد. کد اتاق و آنلاین بودن میزبان را بررسی کنید.';
           this.handlers.onError?.(msg);
           reject(new Error(msg));
         }
-      }, 12_000);
+      }, 15_000);
 
       peer.on('open', () => {
         if (this.hostConn) return; // signaling reconnected; direct DataChannel is already active
-        const conn = peer.connect(`${P2P_PREFIX}${cleanCode}`, { reliable: true });
+        connAttempted = true;
+        const conn = peer.connect(`${P2P_PREFIX}${cleanCode}`, {
+          reliable: true,
+          serialization: 'json',
+        });
         this.hostConn = conn;
 
         conn.on('open', () => {
@@ -970,21 +1001,31 @@ export class MultiplayerClient {
   }
 
   public async joinRoom(code: string, name: string, heroId: HeroId) {
+    const cleanCode = extractRoomCode(code);
+    if (!ROOM_CODE_RE.test(cleanCode)) {
+      const msg = 'کد اتاق باید ۴ حرف یا عدد باشد.';
+      this.handlers.onError?.(msg);
+      throw new Error(msg);
+    }
+
     this.shouldReconnect = true;
     this.activeRoomCode = null;
     this.myPlayerId = null;
+    this.pendingWsJoin = null;
 
     const mode = await this.resolveTransport();
     if (mode === 'ws') {
       try {
         const ws = await this.ensureSocket();
-        ws.send(JSON.stringify({ type: 'room:join', code: code.toUpperCase(), name, heroId }));
+        this.pendingWsJoin = { code: cleanCode, name, heroId };
+        ws.send(JSON.stringify({ type: 'room:join', code: cleanCode, name, heroId }));
         return;
       } catch {
+        this.pendingWsJoin = null;
         this.detectedTransport = 'p2p';
       }
     }
-    await this.joinP2pRoom(code, name, heroId);
+    await this.joinP2pRoom(cleanCode, name, heroId);
   }
 
   public updateLobby(opts: { heroId?: HeroId; ready?: boolean; mapId?: MapId; difficulty?: Difficulty }) {
@@ -1005,6 +1046,7 @@ export class MultiplayerClient {
 
   public leaveRoom() {
     this.shouldReconnect = false;
+    this.pendingWsJoin = null;
     if (this.reconnectTimer !== null) {
       window.clearTimeout(this.reconnectTimer);
       this.reconnectTimer = null;
@@ -1025,6 +1067,7 @@ export class MultiplayerClient {
 
   public disconnect() {
     this.shouldReconnect = false;
+    this.pendingWsJoin = null;
     if (this.reconnectTimer !== null) {
       window.clearTimeout(this.reconnectTimer);
       this.reconnectTimer = null;

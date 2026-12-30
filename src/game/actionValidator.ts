@@ -68,6 +68,23 @@ export function classifyP2pError(
 }
 
 /**
+ * Extracts a clean 4-character uppercase room code from either a raw code
+ * (e.g. "bp 26") or a pasted invite URL (e.g. "https://.../?room=BP26").
+ */
+export function extractRoomCode(raw: string): string {
+  const input = String(raw || '').trim();
+  if (!input) return '';
+  const match = input.match(/[?&]room=([A-Za-z0-9]{1,8})/i);
+  if (match && match[1]) {
+    return match[1].toUpperCase().slice(0, 4);
+  }
+  return input
+    .toUpperCase()
+    .replace(/[^A-Z0-9]/g, '')
+    .slice(0, 4);
+}
+
+/**
  * Authoritatively validates and applies a single gameplay action for `fid`
  * on the authoritative GameEngine (used by both the Express WebSocket server
  * and the P2P WebRTC host).

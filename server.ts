@@ -420,7 +420,11 @@ async function startServer() {
         }
         const room = rooms.get(code);
         if (!room) {
-          sendJson(ws, { type: 'error', message: `اتاق ${code} پیدا نشد.` });
+          sendJson(ws, {
+            type: 'error',
+            code: 'ROOM_NOT_FOUND',
+            message: `اتاق ${code} پیدا نشد.`,
+          });
           return;
         }
         room.lastActivity = Date.now();

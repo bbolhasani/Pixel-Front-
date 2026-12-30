@@ -1301,3 +1301,13 @@ test('classifyP2pError silently reconnects on transient signaling drops after ro
   assert.equal(classifyP2pError('unavailable-id', true, 0), 'reconnect');
   assert.equal(classifyP2pError('webrtc', true, 0), 'fatal');
 });
+
+test('extractRoomCode parses raw codes, whitespace, lowercase, and full invite URLs', async () => {
+  const { extractRoomCode } = await import('./actionValidator');
+
+  assert.equal(extractRoomCode('bp26'), 'BP26');
+  assert.equal(extractRoomCode('  ab 12  '), 'AB12');
+  assert.equal(extractRoomCode('https://example.github.io/game/?room=bp26'), 'BP26');
+  assert.equal(extractRoomCode('https://example.com/?foo=1&room=Z9K4&bar=2'), 'Z9K4');
+  assert.equal(extractRoomCode(''), '');
+});
