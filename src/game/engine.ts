@@ -2749,82 +2749,266 @@ export class GameEngine {
               }
             }
           } else {
-            // Gunship: strafe enemy attack waves, ground units, and enemy border walls!
-            u.fireCooldown = 0.88;
+            // Gunship: fierce close-air-support! Twin autocannon bursts + Hellfire rockets
+            // that shred attack waves, ground units, border walls, enemy buildings, and garrisons!
+            u.fireCooldown = 0.5;
+            u.gunshipSalvoCount = (u.gunshipSalvoCount ?? 0) + 1;
+            const fireRocket = (tx: number, ty: number, color = '#f97316') => {
+              this.samInterceptors.push({
+                id: this.nextId++,
+                owner: u.owner,
+                startX: u.x,
+                startY: u.y,
+                targetX: tx,
+                targetY: ty,
+                progress: 0,
+                duration: 0.22,
+                color,
+                smokeAccum: 0,
+              });
+              if (!this.demoMode && !this.serverControlled && u.owner === this.localFactionId) {
+                sound.playSamLaunch();
+              }
+            };
+            const burstImpact = (tx: number, ty: number, count: number, color = '#f97316') => {
+              for (let k = 0; k < count; k++) {
+                this.spawnParticle(
+                  tx,
+                  ty,
+                  (Math.random() - 0.5) * 3.0,
+                  (Math.random() - 0.5) * 3.0 - 0.4,
+                  k % 2 === 0 ? color : k % 3 === 0 ? '#fef08a' : '#334155',
+                  0.18 + Math.random() * 0.1,
+                  0.36 + Math.random() * 0.18
+                );
+              }
+            };
+            const gunshipRadius = 7.8;
+            const useRocketNow = u.gunshipSalvoCount % 2 === 1;
             let shot = false;
+
+            // Priority 1: Shred active enemy attack waves marching near patrol zone
             for (const atk of this.attacks) {
               if (atk.attacker === u.owner || atk.troops <= 1) continue;
               if (allies[atk.attacker] && allies[atk.attacker]! > 0) continue;
-              if (Math.hypot(atk.targetX + 0.5 - cx, atk.targetY + 0.5 - cy) > 5.8) continue;
-              atk.troops = Math.max(0, atk.troops - 18);
+              const tx = atk.targetX + 0.5;
+              const ty = atk.targetY + 0.5;
+              if (Math.hypot(tx - cx, ty - cy) > gunshipRadius) continue;
+
+              const dmg = useRocketNow ? 28 : 18;
+              atk.troops = Math.max(0, atk.troops - dmg);
               this.flakTracers.push({
                 startX: u.x,
                 startY: u.y,
-                endX: atk.targetX + 0.5,
-                endY: atk.targetY + 0.5,
-                color: '#f97316',
-                life: 0.22,
-                maxLife: 0.22,
+                endX: tx,
+                endY: ty,
+                color: '#fbbf24',
+                life: 0.24,
+                maxLife: 0.24,
+                kind: 'fighter',
               });
-              this.spawnParticle(atk.targetX + 0.5, atk.targetY + 0.5, (Math.random() - 0.5) * 2.2, (Math.random() - 0.5) * 2.2, '#f97316', 0.2, 0.34);
-              if (!this.demoMode) this.addFloatingText(atk.targetX + 0.5, atk.targetY - 0.25, '-18 بالگرد', '#fb923c');
+              if (useRocketNow) fireRocket(tx, ty);
+              else if (!this.demoMode && !this.serverControlled && u.owner === this.localFactionId) sound.playFlakShot();
+              burstImpact(tx, ty, useRocketNow ? 8 : 5);
+              if (!this.demoMode) this.addFloatingText(tx, ty - 0.35, `-${dmg} بالگرد`, '#fb923c');
               shot = true;
               break;
             }
+
+            // Priority 2: Hunt enemy ground units / tanks / APCs / transports
             if (!shot) {
               for (let ei = this.units.length - 1; ei >= 0; ei--) {
                 const e = this.units[ei];
                 if (e === u || e.owner === u.owner || e.owner === 0) continue;
                 if (e.kind === 'jet' || e.kind === 'helicopter' || e.kind === 'trade') continue;
                 if (allies[e.owner] && allies[e.owner]! > 0) continue;
-                if (Math.hypot(e.x - cx, e.y - cy) > 5.5) continue;
+                if (Math.hypot(e.x - cx, e.y - cy) > gunshipRadius) continue;
+
                 this.flakTracers.push({
                   startX: u.x,
                   startY: u.y,
                   endX: e.x,
                   endY: e.y,
-                  color: '#f97316',
-                  life: 0.22,
-                  maxLife: 0.22,
+                  color: '#fbbf24',
+                  life: 0.24,
+                  maxLife: 0.24,
+                  kind: 'fighter',
                 });
+                fireRocket(e.x, e.y);
+                burstImpact(e.x, e.y, 7);
+
+                let killed = false;
                 if (typeof e.payloadTroops === 'number') {
-                  e.payloadTroops -= 18;
-                  if (e.payloadTroops <= 6) {
-                    this.units.splice(ei, 1);
-                    if (ei < i) i--;
-                  }
+                  e.payloadTroops -= 28;
+                  if (e.payloadTroops <= 6) killed = true;
                 } else {
-                  e.hp = (e.hp ?? 30) - 22;
-                  if (e.hp <= 0) {
-                    this.units.splice(ei, 1);
-                    if (ei < i) i--;
-                  }
+                  e.hp = (e.hp ?? 30) - 36;
+                  if (e.hp <= 0) killed = true;
+                }
+                if (killed) {
+                  this.shockwaves.push({
+                    x: e.x,
+                    y: e.y,
+                    radius: 0.15,
+                    maxRadius: 2.0,
+                    color: '#f97316',
+                    life: 0.36,
+                    maxLife: 0.36,
+                  });
+                  this.trauma = Math.min(1, this.trauma + 0.18);
+                  this.units.splice(ei, 1);
+                  if (ei < i) i--;
                 }
                 shot = true;
                 break;
               }
             }
+
+            // Priority 3: Demolish enemy border walls with twin Hellfire rockets!
             if (!shot) {
-              // Rocket enemy border walls near patrol center!
               for (const t of this.tiles) {
                 if (!t.hasWall || t.wallHp <= 0 || t.owner === 0 || t.owner === u.owner) continue;
                 if (allies[t.owner] && allies[t.owner]! > 0) continue;
-                if (Math.hypot(t.x + 0.5 - cx, t.y + 0.5 - cy) > 5.8) continue;
-                const broke = damageWall(t, 24);
+                const tx = t.x + 0.5;
+                const ty = t.y + 0.5;
+                if (Math.hypot(tx - cx, ty - cy) > gunshipRadius) continue;
+
+                const broke = damageWall(t, 42);
+                t.craterTimer = Math.max(t.craterTimer, 10);
                 this.flakTracers.push({
                   startX: u.x,
                   startY: u.y,
-                  endX: t.x + 0.5,
-                  endY: t.y + 0.5,
+                  endX: tx,
+                  endY: ty,
                   color: '#fb923c',
+                  life: 0.24,
+                  maxLife: 0.24,
+                  kind: 'fighter',
+                });
+                fireRocket(tx, ty, '#ef4444');
+                burstImpact(tx, ty, 8, '#f97316');
+                if (broke) {
+                  this.shockwaves.push({
+                    x: tx,
+                    y: ty,
+                    radius: 0.2,
+                    maxRadius: 2.4,
+                    color: '#f97316',
+                    life: 0.4,
+                    maxLife: 0.4,
+                  });
+                  this.trauma = Math.min(1, this.trauma + 0.32);
+                  if (!this.demoMode && !this.serverControlled) sound.playExplosion();
+                }
+                if (!this.demoMode) {
+                  this.addFloatingText(tx, ty - 0.25, broke ? 'دیوار با موشک بالگرد فروریخت!' : '-42 دیوار', '#fb923c');
+                }
+                shot = true;
+                break;
+              }
+            }
+
+            // Priority 4: Rocket & destroy enemy non-HQ buildings / houses (city, factory, barracks, airport, defense, port, silo)!
+            if (!shot) {
+              let bestBld: Tile | null = null;
+              let bestDist = Infinity;
+              for (const t of this.tiles) {
+                if (!t.building || t.building === 'hq' || t.owner === 0 || t.owner === u.owner) continue;
+                if (allies[t.owner] && allies[t.owner]! > 0) continue;
+                const d = Math.hypot(t.x + 0.5 - cx, t.y + 0.5 - cy);
+                if (d <= gunshipRadius && d < bestDist) {
+                  bestDist = d;
+                  bestBld = t;
+                }
+              }
+              if (bestBld) {
+                const tx = bestBld.x + 0.5;
+                const ty = bestBld.y + 0.5;
+                const nextHp = (bestBld.buildingHp ?? 100) - 50;
+                fireRocket(tx, ty, '#ef4444');
+                this.flakTracers.push({
+                  startX: u.x,
+                  startY: u.y,
+                  endX: tx,
+                  endY: ty,
+                  color: '#fde047',
                   life: 0.22,
                   maxLife: 0.22,
+                  kind: 'fighter',
                 });
-                this.spawnParticle(t.x + 0.5, t.y + 0.5, (Math.random() - 0.5) * 2.5, -0.5, '#f97316', 0.2, 0.36);
-                if (!this.demoMode) {
-                  this.addFloatingText(t.x + 0.5, t.y - 0.15, broke ? 'دیوار تخریب شد!' : '-24 دیوار', '#fb923c');
+                bestBld.craterTimer = Math.max(bestBld.craterTimer, 14);
+                bestBld.fireTimer = Math.max(bestBld.fireTimer, 4.5);
+                burstImpact(tx, ty, 10, '#f97316');
+
+                if (nextHp <= 0) {
+                  const bName = BUILDING_CONFIG[bestBld.building!].name;
+                  bestBld.building = null;
+                  bestBld.defenseType = undefined;
+                  bestBld.buildingHp = undefined;
+                  bestBld.empTimer = 0;
+                  this.shockwaves.push({
+                    x: tx,
+                    y: ty,
+                    radius: 0.2,
+                    maxRadius: 2.8,
+                    color: '#f97316',
+                    life: 0.48,
+                    maxLife: 0.48,
+                  });
+                  this.trauma = Math.min(1, this.trauma + 0.42);
+                  if (!this.demoMode && !this.serverControlled) sound.playExplosion();
+                  if (!this.demoMode) {
+                    this.addFloatingText(tx, ty - 0.35, `${bName} نابود شد!`, '#fca5a5');
+                    this.pushNotification(`بالگرد تهاجمی ${FACTIONS[u.owner].name} یک ${bName} را نابود کرد!`, '#fb923c');
+                  }
+                  recomputeFactionStats(this.tiles, this.factions, this.difficulty, this.heroId, this.factionHeroes);
+                } else {
+                  bestBld.buildingHp = nextHp;
+                  if (!this.demoMode) {
+                    this.addFloatingText(tx, ty - 0.3, '-50 ساختمان', '#fb923c');
+                  }
                 }
-                break;
+                shot = true;
+              }
+            }
+
+            // Priority 5: Fallback suppression — strafe nearest enemy garrison / territory so the gunship NEVER idles!
+            if (!shot) {
+              let bestTile: Tile | null = null;
+              let bestDist = Infinity;
+              for (const t of this.tiles) {
+                if (t.owner === 0 || t.owner === u.owner || t.terrain === 'water') continue;
+                if (allies[t.owner] && allies[t.owner]! > 0) continue;
+                const d = Math.hypot(t.x + 0.5 - cx, t.y + 0.5 - cy);
+                if (d <= gunshipRadius && d < bestDist) {
+                  bestDist = d;
+                  bestTile = t;
+                }
+              }
+              if (bestTile) {
+                const tx = bestTile.x + 0.5;
+                const ty = bestTile.y + 0.5;
+                this.flakTracers.push({
+                  startX: u.x,
+                  startY: u.y,
+                  endX: tx,
+                  endY: ty,
+                  color: '#fbbf24',
+                  life: 0.22,
+                  maxLife: 0.22,
+                  kind: 'fighter',
+                });
+                if (useRocketNow) fireRocket(tx, ty);
+                else if (!this.demoMode && !this.serverControlled && u.owner === this.localFactionId) sound.playFlakShot();
+                burstImpact(tx, ty, 6);
+                bestTile.craterTimer = Math.max(bestTile.craterTimer, 8);
+                if (bestTile.garrisonTroops > 0) {
+                  bestTile.garrisonTroops = Math.max(0, bestTile.garrisonTroops - 16);
+                }
+                this.factions[bestTile.owner].troops = Math.max(0, this.factions[bestTile.owner].troops - 10);
+                if (!this.demoMode) {
+                  this.addFloatingText(tx, ty - 0.25, '-10 رگبار بالگرد', '#fde047');
+                }
               }
             }
           }

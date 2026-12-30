@@ -6,124 +6,185 @@ interface LoadingScreenProps {
   done: boolean;
 }
 
-const BATTLE_TIPS = [
-  'ایستگاه رادار برد و دقت پدافندهای اطراف را به‌شدت بالا می‌برد و هواپیماهای پنهان‌کار را لو می‌دهد.',
-  'برای بلند کردن هواپیماها و بالگردها ابتدا یک فرودگاه (کلید K) بسازید.',
-  'موشک‌انداز سام با موشک‌های رهگیر دوددار، بمب‌افکن‌ها و جنگنده‌های دشمن را ساقط می‌کند.',
-  'سقوط لاشه هواپیمای دشمن روی زمین، دیوارها و ساختمان‌های اطراف را تخریب می‌کند.',
-  'دیوارهای مرزی جلوی پیشروی پیاده‌نظام دشمن را می‌گیرند تا با تانک یا موشک شکسته شوند.',
-];
+const BRAND_CHARS = ['B', '&', 'B', ' ', 'S', 'T', 'U', 'D', 'I', 'O'];
+const ENTER_STAGGER_MS = 105;
+const ENTER_DURATION_MS = 960;
+const HOLD_DURATION_MS = 1650;
+const EXIT_STAGGER_MS = 65;
+const EXIT_DURATION_MS = 820;
+
+// Smooth cinema-studio timing (~4.9s full rise -> hold -> descend sequence; tap to skip anytime)
+const VISIBLE_COUNT = BRAND_CHARS.filter((c) => c !== ' ').length;
+const HOLD_END_MS =
+  (VISIBLE_COUNT - 1) * ENTER_STAGGER_MS + ENTER_DURATION_MS + HOLD_DURATION_MS;
+const EXIT_TOTAL_MS =
+  (VISIBLE_COUNT - 1) * EXIT_STAGGER_MS + EXIT_DURATION_MS + 220;
 
 export const LoadingScreen: React.FC<LoadingScreenProps> = ({
   progress,
   statusText,
   done,
 }) => {
-  const [hidden, setHidden] = useState(false);
-  const [tipIndex] = useState(() => Math.floor(Math.random() * BATTLE_TIPS.length));
+  const [stage, setStage] = useState<'enter' | 'exit' | 'gone'>('enter');
+  const [holdElapsed, setHoldElapsed] = useState(false);
+  const [mounted, setMounted] = useState(false);
 
   useEffect(() => {
-    if (!done) return;
-    const t = window.setTimeout(() => setHidden(true), 340);
-    return () => window.clearTimeout(t);
-  }, [done]);
+    let raf2 = 0;
+    const raf1 = requestAnimationFrame(() => {
+      raf2 = requestAnimationFrame(() => setMounted(true));
+    });
+    const holdTimer = window.setTimeout(() => setHoldElapsed(true), HOLD_END_MS);
+    return () => {
+      cancelAnimationFrame(raf1);
+      cancelAnimationFrame(raf2);
+      window.clearTimeout(holdTimer);
+    };
+  }, []);
 
-  if (hidden) return null;
+  useEffect(() => {
+    if (stage !== 'enter' || !holdElapsed || !done) return;
+    setStage('exit');
+  }, [stage, holdElapsed, done]);
+
+  useEffect(() => {
+    if (stage !== 'exit') return;
+    const t = window.setTimeout(() => setStage('gone'), EXIT_TOTAL_MS);
+    return () => window.clearTimeout(t);
+  }, [stage]);
+
+  if (stage === 'gone') return null;
+
+  const handleSkip = () => {
+    if (!done || stage !== 'enter') return;
+    setStage('exit');
+  };
 
   const clamped = Math.max(4, Math.min(100, Math.round(progress)));
-  const totalSegs = 20;
-  const filledSegs = Math.round((clamped / 100) * totalSegs);
+  let letterIdx = 0;
 
   return (
     <div
       dir="rtl"
-      className={`fixed inset-0 z-[120] flex flex-col items-center justify-center overflow-hidden px-5 transition-opacity duration-300 ${
-        done ? 'opacity-0 pointer-events-none' : 'opacity-100'
+      onClick={handleSkip}
+      className={`fixed inset-0 z-[120] flex flex-col items-center justify-center overflow-hidden select-none transition-opacity duration-700 ${
+        stage === 'exit' ? 'opacity-0 pointer-events-none' : 'opacity-100'
       }`}
       style={{
         background:
-          'radial-gradient(circle at 50% 42%, #153957 0%, #0b1f31 58%, #06111c 100%)',
+          'radial-gradient(circle at 50% 48%, #191b22 0%, #0e1014 55%, #07080b 100%)',
+        transitionDelay: stage === 'exit' ? '480ms' : '0ms',
       }}
     >
-      {/* Subtle blueprint grid */}
+      {/* Ultra-subtle soft ambient radial warmth (zero harsh neon) */}
       <div
-        className="pointer-events-none absolute inset-0 opacity-45"
+        className="pointer-events-none absolute h-80 w-80 rounded-full blur-3xl transition-all duration-1000"
         style={{
-          backgroundImage:
-            'linear-gradient(rgba(56,189,248,0.1) 1px, transparent 1px), linear-gradient(90deg, rgba(56,189,248,0.1) 1px, transparent 1px)',
-          backgroundSize: '30px 30px',
+          background:
+            'radial-gradient(circle, rgba(212,180,131,0.12) 0%, rgba(255,255,255,0.03) 48%, transparent 72%)',
+          opacity: stage === 'exit' ? 0 : mounted ? 1 : 0,
+          transform: `scale(${stage === 'exit' ? 0.8 : mounted ? 1.25 : 0.7})`,
         }}
       />
 
-      {/* Tactical corner brackets */}
-      <div className="pointer-events-none absolute top-4 left-4 h-7 w-7 border-t-2 border-l-2 border-sky-400/70" />
-      <div className="pointer-events-none absolute top-4 right-4 h-7 w-7 border-t-2 border-r-2 border-sky-400/70" />
-      <div className="pointer-events-none absolute bottom-4 left-4 h-7 w-7 border-b-2 border-l-2 border-sky-400/70" />
-      <div className="pointer-events-none absolute bottom-4 right-4 h-7 w-7 border-b-2 border-r-2 border-sky-400/70" />
+      {/* Center studio wordmark: B&B STUDIO */}
+      <div className="relative flex flex-col items-center justify-center px-6">
+        <div
+          dir="ltr"
+          className="flex items-baseline justify-center font-bold leading-none"
+          style={{
+            fontSize: 'clamp(2.3rem, 8vw, 5.1rem)',
+            letterSpacing: '0.12em',
+            fontFamily: '"IBM Plex Mono", "Vazirmatn", system-ui, sans-serif',
+          }}
+          aria-label="B&B STUDIO"
+        >
+          {BRAND_CHARS.map((ch, i) => {
+            if (ch === ' ') {
+              return <span key={`sp-${i}`} className="inline-block w-[0.42em]" />;
+            }
+            const idx = letterIdx++;
+            const isAmp = ch === '&';
+            const enterDelay = `${idx * ENTER_STAGGER_MS}ms`;
+            const exitDelay = `${idx * EXIT_STAGGER_MS}ms`;
 
-      {/* Main tactical card */}
-      <div className="relative flex w-full max-w-md flex-col items-center gap-5 border-2 border-sky-400/45 bg-[#091826]/85 px-6 py-7 shadow-[0_0_50px_rgba(14,165,233,0.22)] backdrop-blur-sm">
-        {/* Animated radar scanner */}
-        <div className="relative flex h-28 w-28 items-center justify-center rounded-full border-2 border-sky-400/75 bg-[radial-gradient(circle,rgba(16,185,129,0.14)_0%,rgba(6,17,28,0.92)_74%)] shadow-[0_0_32px_rgba(14,165,233,0.34),inset_0_0_24px_rgba(16,185,129,0.2)] overflow-hidden">
-          <div className="absolute inset-4 rounded-full border border-dashed border-sky-300/35" />
-          <div className="absolute inset-8 rounded-full border border-emerald-400/40" />
-          <div className="absolute inset-x-0 top-1/2 h-px bg-sky-400/25" />
-          <div className="absolute inset-y-0 left-1/2 w-px bg-sky-400/25" />
-          <div
-            className="absolute inset-0"
-            style={{
-              background:
-                'conic-gradient(from 0deg, transparent 0deg 280deg, rgba(56,189,248,0.52) 360deg)',
-              animation: 'spin 1.65s linear infinite',
-            }}
-          />
-          <span className="absolute top-7 left-7 h-2 w-2 rounded-full bg-amber-400 shadow-[0_0_10px_#fbbf24] animate-pulse" />
-          <span className="absolute bottom-7 right-6 h-2 w-2 rounded-full bg-rose-400 shadow-[0_0_10px_#fb7185] animate-ping" />
-          <span className="relative z-10 h-2.5 w-2.5 rounded-full bg-sky-200 shadow-[0_0_10px_#7dd3fc]" />
+            const translateY =
+              stage === 'exit' ? '46vh' : mounted ? '0px' : '46vh';
+            const opacity = stage === 'exit' ? 0 : mounted ? 1 : 0;
+            const scale = stage === 'exit' ? 0.94 : mounted ? 1 : 0.94;
+            const transition =
+              stage === 'exit'
+                ? `transform ${EXIT_DURATION_MS}ms cubic-bezier(0.45, 0, 0.55, 1) ${exitDelay}, opacity ${EXIT_DURATION_MS * 0.72}ms ease ${exitDelay}`
+                : `transform ${ENTER_DURATION_MS}ms cubic-bezier(0.16, 1, 0.3, 1) ${enterDelay}, opacity ${ENTER_DURATION_MS * 0.7}ms ease-out ${enterDelay}`;
+
+            return (
+              <span
+                key={`ch-${i}`}
+                className="inline-block will-change-transform"
+                style={{
+                  color: isAmp ? '#d4b483' : '#f3f4f6',
+                  textShadow: isAmp
+                    ? '0 8px 28px rgba(212,180,131,0.22)'
+                    : '0 8px 26px rgba(0,0,0,0.55)',
+                  transform: `translate3d(0, ${translateY}, 0) scale(${scale})`,
+                  opacity,
+                  transition,
+                }}
+              >
+                {ch}
+              </span>
+            );
+          })}
         </div>
 
-        {/* Title */}
-        <div className="text-center">
-          <div
-            dir="ltr"
-            className="text-3xl font-extrabold tracking-[0.14em] text-slate-50"
+        {/* Small refined ATLAS AI credit */}
+        <div
+          dir="ltr"
+          className="mt-5 flex items-center justify-center gap-4 will-change-transform"
+          style={{
+            transform:
+              stage === 'exit'
+                ? 'translate3d(0, 28vh, 0)'
+                : mounted
+                ? 'translate3d(0, 0, 0)'
+                : 'translate3d(0, 28vh, 0)',
+            opacity: stage === 'exit' ? 0 : mounted ? 1 : 0,
+            transition:
+              stage === 'exit'
+                ? `transform ${EXIT_DURATION_MS}ms cubic-bezier(0.45, 0, 0.55, 1) 140ms, opacity 420ms ease 90ms`
+                : `transform 920ms cubic-bezier(0.16, 1, 0.3, 1) 680ms, opacity 760ms ease-out 760ms`,
+          }}
+        >
+          <span className="h-[1px] w-10 bg-gradient-to-l from-[#d4b483]/60 to-transparent sm:w-14" />
+          <span
+            className="text-[11px] font-medium tracking-[0.48em] text-zinc-400 sm:text-xs"
             style={{
-              textShadow: '0 3px 0 #091521, 0 0 22px rgba(56,189,248,0.5)',
+              fontFamily: '"IBM Plex Mono", system-ui, sans-serif',
             }}
           >
-            PIXEL FRONT
-          </div>
-          <div className="mt-1 text-xs font-bold tracking-wide text-amber-300">
-            اتاق فرماندهی تاکتیکی
-          </div>
+            ATLAS AI
+          </span>
+          <span className="h-[1px] w-10 bg-gradient-to-r from-[#d4b483]/60 to-transparent sm:w-14" />
         </div>
+      </div>
 
-        {/* Segmented pixel-art progress bar */}
-        <div className="w-full space-y-2">
-          <div className="flex items-center justify-between text-xs font-bold">
-            <span className="text-sky-200">{statusText}</span>
-            <span dir="ltr" className="font-mono text-amber-300">
-              {clamped}%
-            </span>
-          </div>
-          <div className="grid grid-cols-[repeat(20,minmax(0,1fr))] gap-[2px] border-2 border-sky-400/70 bg-[#051019] p-1 shadow-[inset_0_0_12px_rgba(0,0,0,0.6)]">
-            {Array.from({ length: totalSegs }).map((_, i) => (
-              <div
-                key={i}
-                className={`h-3 transition-colors duration-150 ${
-                  i < filledSegs
-                    ? 'bg-gradient-to-b from-amber-200 via-amber-400 to-orange-500 shadow-[0_0_6px_rgba(251,191,36,0.65)]'
-                    : 'bg-slate-800/70'
-                }`}
-              />
-            ))}
-          </div>
+      {/* Minimalist bottom progress hairline */}
+      <div
+        className={`absolute bottom-9 left-1/2 flex w-56 -translate-x-1/2 flex-col items-center gap-2 transition-opacity duration-500 sm:w-64 ${
+          stage === 'exit' ? 'opacity-0' : 'opacity-100'
+        }`}
+      >
+        <div className="flex w-full items-center justify-between text-[11px] font-medium text-zinc-400">
+          <span>{statusText}</span>
+          <span dir="ltr" className="font-mono text-[#d4b483]">
+            {clamped}%
+          </span>
         </div>
-
-        {/* Rotating Persian battle tip */}
-        <div className="w-full border-t border-sky-400/25 pt-3 text-center text-[11px] leading-relaxed text-slate-300">
-          <span className="font-bold text-emerald-300">نکته نبرد: </span>
-          {BATTLE_TIPS[tipIndex]}
+        <div className="h-[2px] w-full overflow-hidden rounded-full bg-zinc-800/90">
+          <div
+            className="h-full rounded-full bg-gradient-to-l from-[#d4b483] via-[#e7d4b3] to-zinc-200 transition-[width] duration-300 ease-out"
+            style={{ width: `${clamped}%` }}
+          />
         </div>
       </div>
     </div>

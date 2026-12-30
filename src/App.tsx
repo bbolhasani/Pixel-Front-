@@ -265,16 +265,12 @@ export default function App() {
       setSnapshot(engine.getSnapshot());
     };
 
-    // Load user sprite sheet atlas with live progress & smooth loader dismissal
-    const bootStartedAt = performance.now();
-    const minShowMs = params.get('autostart') === '1' ? 220 : 420;
+    // Load user sprite sheet atlas with live progress; LoadingScreen owns the smooth rise/hold/exit timing
     let finishTimer = 0;
     const finishBoot = () => {
       setLoadProgress(100);
       setLoadStatus('آماده نبرد!');
-      const elapsed = performance.now() - bootStartedAt;
-      const wait = Math.max(0, minShowMs - elapsed);
-      finishTimer = window.setTimeout(() => setLoadDone(true), wait);
+      finishTimer = window.setTimeout(() => setLoadDone(true), 0);
     };
     loadSpriteAtlas((pct, label) => {
       setLoadProgress(pct);

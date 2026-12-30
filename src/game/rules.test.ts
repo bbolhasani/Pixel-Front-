@@ -1179,3 +1179,69 @@ test('AA interception probability is lethal and falling aircraft wreckage damage
   assert.ok(land.craterTimer > 0, 'Impacted aircraft must leave a crater on impact tile');
 });
 
+test('attack helicopter fires rockets, destroys enemy non-HQ buildings, and suppresses garrisons', async () => {
+  const { GameEngine } = await import('./engine');
+  const eng = new GameEngine();
+  eng.startGame('river', 'normal', 'iron');
+  eng.factions[1].gold = 500;
+  eng.factions[2].alive = true;
+  eng.factions[2].troops = 180;
+
+  // Build airport so gunship can launch
+  const airportSpot = eng.tiles.find((t) => t.owner === 1 && t.terrain === 'grass' && t.building === null)!;
+  assert.equal(eng.buildStructure(1, airportSpot.x, airportSpot.y, 'airport'), true);
+  eng.factions[1].gold = 500;
+
+  // Isolate an enemy tile with a city and clear nearby enemy walls/buildings/units/waves
+  const enemyTile = eng.tiles.find((t) => t.owner === 2 && t.terrain === 'grass' && t.building === null)!;
+  for (const t of eng.tiles) {
+    if (t.owner === 2 && t.building !== 'hq') {
+      t.building = null;
+      t.defenseType = undefined;
+      t.buildingHp = undefined;
+    }
+    if (t.owner === 2) {
+      t.hasWall = false;
+      t.wallHp = 0;
+    }
+  }
+  enemyTile.building = 'city';
+  enemyTile.buildingHp = undefined;
+  enemyTile.garrisonTroops = 40;
+  eng.attacks = [];
+  eng.missiles = [];
+
+  assert.equal(eng.dispatchTroops(1, enemyTile.x, enemyTile.y, 0.3, 'air', 'gunship'), true);
+  const gunship = eng.units.find((u) => u.aircraftType === 'gunship')!;
+  assert.ok(gunship, 'Gunship unit must spawn');
+  gunship.progress = 1;
+  gunship.x = enemyTile.x + 1.5;
+  gunship.y = enemyTile.y + 0.5;
+  gunship.fireCooldown = 0;
+  eng.samInterceptors = [];
+
+  // First rocket hit: damages city from 100 -> 50 and launches curving rocket
+  eng.step(0.05);
+  assert.equal(enemyTile.building, 'city', 'City should survive the first rocket hit');
+  assert.equal(enemyTile.buildingHp, 50, 'First gunship rocket hit must drop buildingHp to 50');
+  assert.ok(eng.samInterceptors.length >= 1, 'Gunship must launch visible rocket projectile');
+  assert.ok(enemyTile.fireTimer > 0, 'Gunship rocket must ignite target building');
+
+  // Second rocket hit: destroys the city completely
+  gunship.fireCooldown = 0;
+  eng.step(0.05);
+  assert.equal(enemyTile.building, null, 'Second gunship rocket hit must destroy enemy non-HQ building');
+  assert.equal(enemyTile.buildingHp, undefined);
+
+  // Fallback suppression: with no waves/units/walls/buildings left in range, gunship strafes garrison & enemy troops
+  const troopsBefore = eng.factions[2].troops;
+  const garBefore = enemyTile.garrisonTroops;
+  gunship.fireCooldown = 0;
+  eng.flakTracers = [];
+  eng.step(0.05);
+  assert.ok(eng.flakTracers.length >= 1, 'Gunship fallback suppression must emit cannon tracers');
+  assert.ok(
+    eng.factions[2].troops < troopsBefore || enemyTile.garrisonTroops < garBefore,
+    'Gunship fallback suppression must reduce enemy troops or garrison'
+  );
+});

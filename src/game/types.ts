@@ -274,12 +274,12 @@ export const AIRCRAFT_TYPES: Record<AircraftType, AircraftDef> = {
   gunship: {
     id: 'gunship',
     name: 'بالگرد تهاجمی',
-    shortDesc: 'پشتیبانی هوایی · نابودی موج و دیوار دشمن (بدون نیرو)',
+    shortDesc: 'پشتیبانی سنگین · مسلسل + موشک ضدساختمان و دیوار',
     cost: 70,
     speed: 10.5,
     accentHex: '#f97316',
     usesTroops: false,
-    loiterSec: 12,
+    loiterSec: 18,
     evasion: 0.05,
   },
   stealth: {
@@ -820,6 +820,7 @@ export interface Tile {
   garrisonTroops: number; // stationed border army ready to auto-counterattack!
   hasWall: boolean;       // player/bot-built fortified border wall block
   wallHp: number;         // 0..WALL_MAX_HP; blocks enemy passage until breached
+  buildingHp?: number;    // 0..100 for non-HQ buildings damaged by gunship rockets
   decor: 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8; // 0=none, 1=flowers, 2=pebbles, 3=tuft/reeds, 4=crop/meadow/dune/snow, 5=ruin, 6=rock scree, 7=driftwood/shell, 8=sapling/cactus/ice
   biome: BiomeId;
   elevation: number; // 0..1 continuous relief height for contours & shading
@@ -915,6 +916,7 @@ export interface MapUnit {
   dropAltitude?: number;
   reinforceGarrison?: boolean;
   dustAccum?: number;
+  gunshipSalvoCount?: number;
 }
 
 export interface MissileFlight {
