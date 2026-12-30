@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { HeroSelect } from './components/HeroSelect';
 import { Hud, HudIconUrls } from './components/Hud';
+import { LoadingScreen } from './components/LoadingScreen';
 import { StatusModals } from './components/Modals';
 import { MultiplayerModal } from './components/MultiplayerModal';
 import { TitleScreen } from './components/TitleScreen';
@@ -59,6 +60,9 @@ export default function App() {
 
   const [snapshot, setSnapshot] = useState<GameSnapshot | null>(null);
   const [icons, setIcons] = useState<HudIconUrls | null>(null);
+  const [loadProgress, setLoadProgress] = useState(14);
+  const [loadStatus, setLoadStatus] = useState('در حال آماده‌سازی میدان نبرد...');
+  const [loadDone, setLoadDone] = useState(false);
   const [showMpModal, setShowMpModal] = useState(false);
   const [inviteCode, setInviteCode] = useState('');
   const [mpConnected, setMpConnected] = useState(false);
@@ -261,14 +265,29 @@ export default function App() {
       setSnapshot(engine.getSnapshot());
     };
 
-    // Load user sprite sheet atlas
-    loadSpriteAtlas()
+    // Load user sprite sheet atlas with live progress & smooth loader dismissal
+    const bootStartedAt = performance.now();
+    const minShowMs = params.get('autostart') === '1' ? 220 : 420;
+    let finishTimer = 0;
+    const finishBoot = () => {
+      setLoadProgress(100);
+      setLoadStatus('آماده نبرد!');
+      const elapsed = performance.now() - bootStartedAt;
+      const wait = Math.max(0, minShowMs - elapsed);
+      finishTimer = window.setTimeout(() => setLoadDone(true), wait);
+    };
+    loadSpriteAtlas((pct, label) => {
+      setLoadProgress(pct);
+      setLoadStatus(label);
+    })
       .then((atlas) => {
         renderer.setAtlas(atlas);
         setIcons(atlas.iconDataUrls);
+        finishBoot();
       })
       .catch(() => {
         // Fallback flat shapes remain playable if atlas fails
+        finishBoot();
       });
 
     // ResizeObserver for crisp viewport scaling (preserves user zoom/pan during mobile bar jitter)
@@ -411,6 +430,7 @@ export default function App() {
 
     return () => {
       cancelAnimationFrame(rafId);
+      window.clearTimeout(finishTimer);
       ro.disconnect();
       mp.disconnect();
       window.removeEventListener('keydown', onKeyDown);
@@ -1124,6 +1144,11 @@ export default function App() {
             onClearError={() => setMpError(null)}
           />
         )}
+        <LoadingScreen
+          progress={loadProgress}
+          statusText={loadStatus}
+          done={loadDone}
+        />
       </main>
     </div>
   );

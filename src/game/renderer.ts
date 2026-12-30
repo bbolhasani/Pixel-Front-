@@ -594,25 +594,23 @@ export class GameRenderer {
           }
         }
 
-        // Scorched blast crater with charred rim & glowing cooling embers
+        // Scorched blast crater rendered as a full crisp pixel-art square tile
         if (t.craterTimer > 0) {
-          const alpha = Math.min(0.82, 0.25 + t.craterTimer * 0.038);
-          const cx = px + ts * 0.5;
-          const cy = py + ts * 0.5;
-          ctx.fillStyle = `rgba(28, 16, 22, ${alpha})`;
-          ctx.beginPath();
-          ctx.arc(cx, cy, ts * 0.46, 0, Math.PI * 2);
-          ctx.fill();
-          ctx.fillStyle = `rgba(60, 42, 46, ${alpha * 0.85})`;
-          ctx.beginPath();
-          ctx.arc(cx, cy, ts * 0.28, 0, Math.PI * 2);
-          ctx.fill();
-          // Cooling glowing ember speckles on fresh craters
+          const alpha = Math.min(0.76, 0.22 + t.craterTimer * 0.032);
+          ctx.fillStyle = `rgba(34, 20, 26, ${alpha})`;
+          ctx.fillRect(px, py, ts, ts);
+          // Subtle darker inner scorched plate when zoomed in
+          if (ts >= 10) {
+            ctx.fillStyle = `rgba(58, 36, 40, ${alpha * 0.5})`;
+            ctx.fillRect(px + 2, py + 2, ts - 4, ts - 4);
+          }
+          // Cooling glowing pixel ember flecks on fresh craters
           if (t.craterTimer > 9 && ts >= 10) {
             const ep = 0.45 + 0.35 * Math.sin(this.animTime * 9 + x * 4 + y * 7);
-            ctx.fillStyle = `rgba(249, 115, 22, ${ep * 0.75})`;
-            ctx.fillRect(Math.round(cx - ts * 0.14), Math.round(cy - 1), Math.max(2, Math.round(ts * 0.12)), 2);
-            ctx.fillRect(Math.round(cx + ts * 0.05), Math.round(cy + ts * 0.08), Math.max(1, Math.round(ts * 0.09)), 2);
+            const es = Math.max(2, Math.round(ts * 0.12));
+            ctx.fillStyle = `rgba(249, 115, 22, ${ep * 0.72})`;
+            ctx.fillRect(px + Math.round(ts * 0.25), py + Math.round(ts * 0.32), es, es);
+            ctx.fillRect(px + Math.round(ts * 0.62), py + Math.round(ts * 0.62), Math.max(1, es - 1), Math.max(1, es - 1));
           }
         }
 
@@ -1544,11 +1542,10 @@ export class GameRenderer {
       const gy = gw.y * ts;
       ctx.save();
       ctx.globalAlpha = fade;
-      // Charred scorch smudge underneath wreckage
+      // Crisp pixel-art square scorch plate underneath wreckage
+      const sq = Math.round(ts * 1.1 * gw.scale);
       ctx.fillStyle = 'rgba(15, 23, 42, 0.72)';
-      ctx.beginPath();
-      ctx.ellipse(gx, gy, ts * 0.9 * gw.scale, ts * 0.56 * gw.scale, 0, 0, Math.PI * 2);
-      ctx.fill();
+      ctx.fillRect(Math.round(gx - sq / 2), Math.round(gy - sq / 2), sq, sq);
       // Charred crashed fuselage sprite
       ctx.save();
       ctx.translate(gx, gy);

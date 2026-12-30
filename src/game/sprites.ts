@@ -150,27 +150,39 @@ function isSheetBackdrop(r: number, g: number, b: number, a = 255): boolean {
  * Extracts a sprite cell and removes its exterior background via border flood-fill,
  * preserving every interior pixel including blue faction armor/glass!
  */
-function cropKeyedSprite(
-  img: HTMLImageElement,
-  col: number,
-  row: number,
-  padTrim = 0
-): HTMLCanvasElement {
-  const { sx, sw } = getColBounds(col);
-  const sy = ROW_YS[row];
-  const sh = ROW_HS[row];
-  const cw = Math.max(8, sw - padTrim * 2);
-  const ch = Math.max(8, sh - padTrim * 2);
+interface SheetBuffer {
+  width: number;
+  height: number;
+  data: Uint8ClampedArray;
+}
 
+/**
+ * Extracts a rectangular region from the pre-read master RGBA buffer and removes its exterior
+ * background via border flood-fill, preserving interior blue faction armor & glass pixels!
+ */
+function cropKeyedRect(
+  buf: SheetBuffer,
+  sx: number,
+  sy: number,
+  cw: number,
+  ch: number
+): HTMLCanvasElement {
   const canvas = document.createElement('canvas');
   canvas.width = cw;
   canvas.height = ch;
-  const ctx = canvas.getContext('2d', { willReadFrequently: true })!;
-  ctx.imageSmoothingEnabled = false;
-  ctx.drawImage(img, sx + padTrim, sy + padTrim, cw, ch, 0, 0, cw, ch);
+  const ctx = canvas.getContext('2d')!;
+  const imgData = ctx.createImageData(cw, ch);
+  const dst = imgData.data;
+  const src = buf.data;
+  const sw = buf.width;
 
-  const imgData = ctx.getImageData(0, 0, cw, ch);
-  const data = imgData.data;
+  for (let y = 0; y < ch; y++) {
+    const srcRow = (sy + y) * sw + sx;
+    const dstRow = y * cw;
+    const startSrc = srcRow * 4;
+    dst.set(src.subarray(startSrc, startSrc + cw * 4), dstRow * 4);
+  }
+
   const visited = new Uint8Array(cw * ch);
   const queue = new Int32Array(cw * ch);
   let head = 0;
@@ -181,7 +193,7 @@ function cropKeyedSprite(
     const idx = y * cw + x;
     if (visited[idx]) return;
     const p = idx * 4;
-    if (isSheetBackdrop(data[p], data[p + 1], data[p + 2], data[p + 3])) {
+    if (isSheetBackdrop(dst[p], dst[p + 1], dst[p + 2], dst[p + 3])) {
       visited[idx] = 1;
       queue[tail++] = idx;
     }
@@ -198,7 +210,7 @@ function cropKeyedSprite(
 
   while (head < tail) {
     const idx = queue[head++];
-    data[idx * 4 + 3] = 0;
+    dst[idx * 4 + 3] = 0;
     const x = idx % cw;
     const y = (idx - x) / cw;
     tryPush(x + 1, y);
@@ -211,52 +223,22 @@ function cropKeyedSprite(
   return canvas;
 }
 
-function cropBottomIcon(img: HTMLImageElement, x0: number, x1: number, y0 = 430, y1 = 466): HTMLCanvasElement {
-  const cw = x1 - x0;
-  const ch = y1 - y0;
-  const canvas = document.createElement('canvas');
-  canvas.width = cw;
-  canvas.height = ch;
-  const ctx = canvas.getContext('2d', { willReadFrequently: true })!;
-  ctx.imageSmoothingEnabled = false;
-  ctx.drawImage(img, x0, y0, cw, ch, 0, 0, cw, ch);
+function cropKeyedSprite(
+  buf: SheetBuffer,
+  col: number,
+  row: number,
+  padTrim = 0
+): HTMLCanvasElement {
+  const { sx, sw } = getColBounds(col);
+  const sy = ROW_YS[row];
+  const sh = ROW_HS[row];
+  const cw = Math.max(8, sw - padTrim * 2);
+  const ch = Math.max(8, sh - padTrim * 2);
+  return cropKeyedRect(buf, sx + padTrim, sy + padTrim, cw, ch);
+}
 
-  const imgData = ctx.getImageData(0, 0, cw, ch);
-  const data = imgData.data;
-  const visited = new Uint8Array(cw * ch);
-  const queue = new Int32Array(cw * ch);
-  let head = 0;
-  let tail = 0;
-  const tryPush = (x: number, y: number) => {
-    if (x < 0 || x >= cw || y < 0 || y >= ch) return;
-    const idx = y * cw + x;
-    if (visited[idx]) return;
-    const p = idx * 4;
-    if (isSheetBackdrop(data[p], data[p + 1], data[p + 2], data[p + 3])) {
-      visited[idx] = 1;
-      queue[tail++] = idx;
-    }
-  };
-  for (let x = 0; x < cw; x++) {
-    tryPush(x, 0);
-    tryPush(x, ch - 1);
-  }
-  for (let y = 0; y < ch; y++) {
-    tryPush(0, y);
-    tryPush(cw - 1, y);
-  }
-  while (head < tail) {
-    const idx = queue[head++];
-    data[idx * 4 + 3] = 0;
-    const x = idx % cw;
-    const y = (idx - x) / cw;
-    tryPush(x + 1, y);
-    tryPush(x - 1, y);
-    tryPush(x, y + 1);
-    tryPush(x, y - 1);
-  }
-  ctx.putImageData(imgData, 0, 0);
-  return canvas;
+function cropBottomIcon(buf: SheetBuffer, x0: number, x1: number, y0 = 430, y1 = 466): HTMLCanvasElement {
+  return cropKeyedRect(buf, x0, y0, x1 - x0, y1 - y0);
 }
 
 function getFactionPalette(fid: FactionId) {
@@ -500,137 +482,174 @@ function toCenteredIconUrl(src: HTMLCanvasElement, size = 40): string {
   return c.toDataURL();
 }
 
-export async function loadSpriteAtlas(): Promise<SpriteAtlas> {
-  const img = new Image();
-  if (!SPRITE_SHEET_URL.startsWith('data:')) {
-    img.crossOrigin = 'anonymous';
+let cachedAtlasPromise: Promise<SpriteAtlas> | null = null;
+
+function yieldMacroTask(): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, 0));
+}
+
+export async function loadSpriteAtlas(
+  onProgress?: (pct: number, statusText: string) => void
+): Promise<SpriteAtlas> {
+  if (cachedAtlasPromise) {
+    const ready = await cachedAtlasPromise;
+    onProgress?.(100, 'آماده نبرد!');
+    return ready;
   }
-  await new Promise<void>((resolve, reject) => {
-    img.onload = () => resolve();
-    img.onerror = (e) => reject(e);
-    img.src = SPRITE_SHEET_URL;
-  });
 
-  const buildings = {} as Record<FactionId, Record<BuildingType, HTMLCanvasElement>>;
-  const defenses = {} as Record<FactionId, Record<DefenseType, HTMLCanvasElement>>;
-  const flags = {} as Record<FactionId, [HTMLCanvasElement, HTMLCanvasElement]>;
-  const units = {} as Record<FactionId, Record<MapUnitKind, HTMLCanvasElement>>;
-
-  const waterTile = cropOpaqueTile(img, 1, 2, 3);
-  const cranePipe = cropKeyedSprite(img, 7, 0, 0);
-  const bunkerX = cropKeyedSprite(img, 5, 1, 0);
-  const wallBlock = cropKeyedSprite(img, 7, 1, 0);
-  const jeep = cropKeyedSprite(img, 6, 0, 0);
-
-  const fids: FactionId[] = [0, 1, 2, 3, 4];
-  const bDirectTypes: BuildingType[] = ['hq', 'city', 'barracks', 'factory', 'defense', 'silo', 'airport'];
-  const uTypes: MapUnitKind[] = [
-    'truck',
-    'cargoTruck',
-    'apc',
-    'tank',
-    'artillery',
-    'jet',
-    'helicopter',
-    'flakVehicle',
-    'transport',
-    'warship',
-    'trade',
-    'soldier',
-    'bazooka',
-  ];
-
-  for (const fid of fids) {
-    const bRow = FACTIONS[fid].spriteBuildingRow;
-    const uRow = FACTIONS[fid].spriteUnitRow;
-
-    units[fid] = {} as Record<MapUnitKind, HTMLCanvasElement>;
-    for (const ut of uTypes) {
-      units[fid][ut] = cropKeyedSprite(img, UNIT_COL[ut], uRow, 0);
+  cachedAtlasPromise = (async () => {
+    onProgress?.(12, 'در حال دریافت بافت‌ها و نقشه...');
+    const img = new Image();
+    if (!SPRITE_SHEET_URL.startsWith('data:')) {
+      img.crossOrigin = 'anonymous';
     }
+    img.decoding = 'async';
+    await new Promise<void>((resolve, reject) => {
+      img.onload = () => resolve();
+      img.onerror = (e) => reject(e);
+      img.src = SPRITE_SHEET_URL;
+    });
 
-    buildings[fid] = {} as Record<BuildingType, HTMLCanvasElement>;
-    for (const bt of bDirectTypes) {
-      const col = BUILDING_COL[bt]!;
-      buildings[fid][bt] = cropKeyedSprite(img, col, bRow, 0);
-    }
-    // Authentic seaport / harbor dock sprite composed from sheet water + crane + moored boat
-    buildings[fid].port = createPortSprite(fid, waterTile, cranePipe, units[fid].transport);
+    onProgress?.(32, 'استخراج لایه‌های پیکسل‌آرت...');
+    await yieldMacroTask();
 
-    // Distinct defense sprites for all 4 defense types (flak uses sheet col 13 twin-barrel AA turret)
-    defenses[fid] = {
-      radar: cropKeyedSprite(img, 12, bRow, 0),                                       // c12 tower: radar dish/sensor
-      sam: createSamLauncherSprite(fid),                                              // angled twin-missile SAM battery on pad
-      flak: cropKeyedSprite(img, 13, bRow, 0),                                        // c13 tower: twin-barrel AA flak turret
-      artillery: createDefensePadSprite(fid, units[fid].artillery, '#f97316'),        // c9 self-propelled artillery on pad
+    // Read the entire sprite sheet into CPU memory ONCE (eliminates ~120 GPU readbacks!)
+    const master = document.createElement('canvas');
+    master.width = img.width;
+    master.height = img.height;
+    const mctx = master.getContext('2d', { willReadFrequently: true })!;
+    mctx.imageSmoothingEnabled = false;
+    mctx.drawImage(img, 0, 0);
+    const buf: SheetBuffer = {
+      width: img.width,
+      height: img.height,
+      data: mctx.getImageData(0, 0, img.width, img.height).data,
     };
 
-    flags[fid] = [
-      cropKeyedSprite(img, 16, bRow, 0),
-      cropKeyedSprite(img, 17, bRow, 0),
+    const buildings = {} as Record<FactionId, Record<BuildingType, HTMLCanvasElement>>;
+    const defenses = {} as Record<FactionId, Record<DefenseType, HTMLCanvasElement>>;
+    const flags = {} as Record<FactionId, [HTMLCanvasElement, HTMLCanvasElement]>;
+    const units = {} as Record<FactionId, Record<MapUnitKind, HTMLCanvasElement>>;
+
+    const waterTile = cropOpaqueTile(img, 1, 2, 3);
+    const cranePipe = cropKeyedSprite(buf, 7, 0, 0);
+    const bunkerX = cropKeyedSprite(buf, 5, 1, 0);
+    const wallBlock = cropKeyedSprite(buf, 7, 1, 0);
+    const jeep = cropKeyedSprite(buf, 6, 0, 0);
+
+    const fids: FactionId[] = [0, 1, 2, 3, 4];
+    const bDirectTypes: BuildingType[] = ['hq', 'city', 'barracks', 'factory', 'defense', 'silo', 'airport'];
+    const uTypes: MapUnitKind[] = [
+      'truck',
+      'cargoTruck',
+      'apc',
+      'tank',
+      'artillery',
+      'jet',
+      'helicopter',
+      'flakVehicle',
+      'transport',
+      'warship',
+      'trade',
+      'soldier',
+      'bazooka',
     ];
-  }
 
-  // Exact bottom-row UI icons from image_a6a07e34.png (y=430..466)
-  const ammoIcon = cropBottomIcon(img, 472, 497);
-  const fuelIcon = cropBottomIcon(img, 512, 539);
-  const lockIcon = cropBottomIcon(img, 557, 582);
-  const flagIcon = cropBottomIcon(img, 600, 624);
-  const heartIcon = cropBottomIcon(img, 640, 669);
-  const cursorIcon = cropBottomIcon(img, 682, 711);
+    for (let fi = 0; fi < fids.length; fi++) {
+      const fid = fids[fi];
+      const bRow = FACTIONS[fid].spriteBuildingRow;
+      const uRow = FACTIONS[fid].spriteUnitRow;
 
-  return {
-    ready: true,
-    grass: [
-      cropOpaqueTile(img, 0, 0, 3),
-      cropOpaqueTile(img, 1, 0, 3),
-      cropOpaqueTile(img, 2, 0, 3),
-    ],
-    water: waterTile,
-    waterRipple: waterTile,
-    shoreNW: cropOpaqueTile(img, 0, 1, 2),
-    shoreN: cropOpaqueTile(img, 1, 1, 2),
-    shoreNE: cropOpaqueTile(img, 2, 1, 2),
-    shoreW: cropOpaqueTile(img, 0, 2, 2),
-    shoreE: cropOpaqueTile(img, 2, 2, 2),
-    shoreSW: cropOpaqueTile(img, 0, 3, 2),
-    shoreS: cropOpaqueTile(img, 1, 3, 2),
-    shoreSE: cropOpaqueTile(img, 2, 3, 2),
-    roadCross: cropOpaqueTile(img, 0, 6, 2),
-    roadH: cropOpaqueTile(img, 2, 6, 2),
-    roadV: cropOpaqueTile(img, 0, 8, 2),
-    bridgeV: (() => {
-      const road = cropOpaqueTile(img, 2, 6, 2);
-      const out = document.createElement('canvas');
-      out.width = road.width;
-      out.height = road.height;
-      const octx = out.getContext('2d')!;
-      octx.imageSmoothingEnabled = false;
-      octx.drawImage(waterTile, 0, 0, out.width, out.height);
-      const deckY = Math.round(out.height * 0.14);
-      const deckH = Math.round(out.height * 0.72);
-      octx.drawImage(road, 0, 0, road.width, road.height, 0, deckY, out.width, deckH);
-      octx.fillStyle = '#3f2631';
-      octx.fillRect(0, deckY - 2, out.width, 3);
-      octx.fillRect(0, deckY + deckH - 1, out.width, 3);
-      octx.fillStyle = '#c0cbdc';
-      octx.fillRect(0, deckY, out.width, 2);
-      octx.fillRect(0, deckY + deckH - 3, out.width, 2);
-      return out;
-    })(),
-    mountain: cropKeyedSprite(img, 5, 0, 0),
-    jeep,
-    cranePipe,
-    bunkerX,
-    wallBlock,
-    tree1: cropKeyedSprite(img, 4, 5, 0),
-    tree2: cropKeyedSprite(img, 4, 6, 0),
-    bracket: cropKeyedSprite(img, 7, 2, 0),
-    hazard: cropKeyedSprite(img, 7, 3, 0),
-    buildings,
-    defenses,
-    flags,
-    units,
+      units[fid] = {} as Record<MapUnitKind, HTMLCanvasElement>;
+      for (const ut of uTypes) {
+        units[fid][ut] = cropKeyedSprite(buf, UNIT_COL[ut], uRow, 0);
+      }
+
+      buildings[fid] = {} as Record<BuildingType, HTMLCanvasElement>;
+      for (const bt of bDirectTypes) {
+        const col = BUILDING_COL[bt]!;
+        buildings[fid][bt] = cropKeyedSprite(buf, col, bRow, 0);
+      }
+      // Authentic seaport / harbor dock sprite composed from sheet water + crane + moored boat
+      buildings[fid].port = createPortSprite(fid, waterTile, cranePipe, units[fid].transport);
+
+      // Distinct defense sprites for all 4 defense types (flak uses sheet col 13 twin-barrel AA turret)
+      defenses[fid] = {
+        radar: cropKeyedSprite(buf, 12, bRow, 0),
+        sam: createSamLauncherSprite(fid),
+        flak: cropKeyedSprite(buf, 13, bRow, 0),
+        artillery: createDefensePadSprite(fid, units[fid].artillery, '#f97316'),
+      };
+
+      flags[fid] = [
+        cropKeyedSprite(buf, 16, bRow, 0),
+        cropKeyedSprite(buf, 17, bRow, 0),
+      ];
+
+      onProgress?.(40 + Math.round(((fi + 1) / fids.length) * 42), 'تجهیز ارتش‌ها و پدافندها...');
+    }
+
+    onProgress?.(88, 'تنظیم آیکون‌های فرماندهی...');
+    // Exact bottom-row UI icons from image_a6a07e34.png (y=430..466)
+    const ammoIcon = cropBottomIcon(buf, 472, 497);
+    const fuelIcon = cropBottomIcon(buf, 512, 539);
+    const lockIcon = cropBottomIcon(buf, 557, 582);
+    const flagIcon = cropBottomIcon(buf, 600, 624);
+    const heartIcon = cropBottomIcon(buf, 640, 669);
+    const cursorIcon = cropBottomIcon(buf, 682, 711);
+
+    const atlas: SpriteAtlas = {
+      ready: true,
+      grass: [
+        cropOpaqueTile(img, 0, 0, 3),
+        cropOpaqueTile(img, 1, 0, 3),
+        cropOpaqueTile(img, 2, 0, 3),
+      ],
+      water: waterTile,
+      waterRipple: waterTile,
+      shoreNW: cropOpaqueTile(img, 0, 1, 2),
+      shoreN: cropOpaqueTile(img, 1, 1, 2),
+      shoreNE: cropOpaqueTile(img, 2, 1, 2),
+      shoreW: cropOpaqueTile(img, 0, 2, 2),
+      shoreE: cropOpaqueTile(img, 2, 2, 2),
+      shoreSW: cropOpaqueTile(img, 0, 3, 2),
+      shoreS: cropOpaqueTile(img, 1, 3, 2),
+      shoreSE: cropOpaqueTile(img, 2, 3, 2),
+      roadCross: cropOpaqueTile(img, 0, 6, 2),
+      roadH: cropOpaqueTile(img, 2, 6, 2),
+      roadV: cropOpaqueTile(img, 0, 8, 2),
+      bridgeV: (() => {
+        const road = cropOpaqueTile(img, 2, 6, 2);
+        const out = document.createElement('canvas');
+        out.width = road.width;
+        out.height = road.height;
+        const octx = out.getContext('2d')!;
+        octx.imageSmoothingEnabled = false;
+        octx.drawImage(waterTile, 0, 0, out.width, out.height);
+        const deckY = Math.round(out.height * 0.14);
+        const deckH = Math.round(out.height * 0.72);
+        octx.drawImage(road, 0, 0, road.width, road.height, 0, deckY, out.width, deckH);
+        octx.fillStyle = '#3f2631';
+        octx.fillRect(0, deckY - 2, out.width, 3);
+        octx.fillRect(0, deckY + deckH - 1, out.width, 3);
+        octx.fillStyle = '#c0cbdc';
+        octx.fillRect(0, deckY, out.width, 2);
+        octx.fillRect(0, deckY + deckH - 3, out.width, 2);
+        return out;
+      })(),
+      mountain: cropKeyedSprite(buf, 5, 0, 0),
+      jeep,
+      cranePipe,
+      bunkerX,
+      wallBlock,
+      tree1: cropKeyedSprite(buf, 4, 5, 0),
+      tree2: cropKeyedSprite(buf, 4, 6, 0),
+      bracket: cropKeyedSprite(buf, 7, 2, 0),
+      hazard: cropKeyedSprite(buf, 7, 3, 0),
+      buildings,
+      defenses,
+      flags,
+      units,
     iconDataUrls: {
       city: toCenteredIconUrl(buildings[1].city),
       factory: toCenteredIconUrl(buildings[1].factory),
@@ -656,6 +675,14 @@ export async function loadSpriteAtlas(): Promise<SpriteAtlas> {
       warship: toCenteredIconUrl(units[1].warship),
       trade: toCenteredIconUrl(units[1].trade),
       transport: toCenteredIconUrl(units[1].transport),
-    },
-  };
+      },
+    };
+    onProgress?.(100, 'آماده نبرد!');
+    return atlas;
+  })().catch((err) => {
+    cachedAtlasPromise = null;
+    throw err;
+  });
+
+  return cachedAtlasPromise;
 }
